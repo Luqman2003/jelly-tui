@@ -70,6 +70,15 @@ public class TerminalApp {
                     ItemsResponse refreshed = currentParentId == null
                             ? client.getLibraries()
                             : client.getItems(currentParentId);
+                    if (refreshed == null || refreshed.mediaItems() == null) {
+                        new MessageDialogBuilder()
+                                .setTitle("Error")
+                                .setText("Failed to refresh. Please check your connection and try again.")
+                                .addButton(MessageDialogButton.OK)
+                                .build()
+                                .showDialog(gui);
+                        continue;
+                    }
                     currItems = refreshed.mediaItems();
                     continue;
                 }
@@ -123,10 +132,20 @@ public class TerminalApp {
                 }
 
                 // drill in
+                ItemsResponse nextItems = client.getItems(selected.id());
+                if (nextItems == null || nextItems.mediaItems() == null) {
+                    new MessageDialogBuilder()
+                            .setTitle("Error")
+                            .setText("Failed to load items. Please check your connection and try again.")
+                            .addButton(MessageDialogButton.OK)
+                            .build()
+                            .showDialog(gui);
+                    continue;
+                }
                 stack.push(new ScreenState(title, currItems, currentParentId));
                 title = selected.name();
                 currentParentId = selected.id();
-                currItems = client.getItems(selected.id()).mediaItems();
+                currItems = nextItems.mediaItems();
             }
         } catch (InterruptedException e) {
             throw new RuntimeException(e);
