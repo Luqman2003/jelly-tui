@@ -28,6 +28,7 @@ public class TerminalApp {
 
     private JellyfinClient client;
     private boolean quitSelected = false;
+    private boolean refreshRequested = false;
     Deque<ScreenState> stack;
     private final Theme theme = SimpleTheme.makeTheme(
             true, // activeIsBold
@@ -54,6 +55,7 @@ public class TerminalApp {
         String title = "Jellyfin TUI";
         MediaItem selected;
         List<MediaItem> currItems = library.mediaItems();
+        String currentParentId = null;
 
         try {
             while (true) {
@@ -63,11 +65,30 @@ public class TerminalApp {
                     break;
                 }
 
+                if (refreshRequested) {
+                    refreshRequested = false;
+                    ItemsResponse refreshed = currentParentId == null
+                            ? client.getLibraries()
+                            : client.getItems(currentParentId);
+                    if (refreshed == null || refreshed.mediaItems() == null) {
+                        new MessageDialogBuilder()
+                                .setTitle("Error")
+                                .setText("Failed to refresh. Please check your connection and try again.")
+                                .addButton(MessageDialogButton.OK)
+                                .build()
+                                .showDialog(gui);
+                        continue;
+                    }
+                    currItems = refreshed.mediaItems();
+                    continue;
+                }
+
                 if (selected == null) {
                     // back was chosen
                     ScreenState prev = stack.pop();
                     title = prev.title();
                     currItems = prev.items();
+                    currentParentId = prev.parentId();
                     continue;
                 }
 
@@ -132,8 +153,9 @@ public class TerminalApp {
                             .showDialog(gui);
                     continue;
                 }
-                stack.push(new ScreenState(title, currItems));
+                stack.push(new ScreenState(title, currItems, currentParentId));
                 title = selected.name();
+                currentParentId = selected.id();
                 currItems = nextItems.mediaItems();
             }
         } catch (InterruptedException e) {
@@ -152,7 +174,7 @@ public class TerminalApp {
 
         rebuildList(listBox, items, "", selected, window, showBackOption);
 
-        String helpText = "[/] Search  [Enter] Select [q] Quit" + (showBackOption ? "  [Esc] Back" : "");
+        String helpText = "[/] Search  [Enter] Select  [r] Refresh  [q] Quit" + (showBackOption ? "  [Esc] Back" : "");
         Label helpLabel = new Label(helpText);
 
         panel.addComponent(listBox, BorderLayout.Location.CENTER);
@@ -177,6 +199,11 @@ public class TerminalApp {
                         quitSelected = true;
                     }
                     deliverEvent.set(false);
+                }
+
+                if (keyStroke.getCharacter() != null && keyStroke.getCharacter() == 'r' && !window.getFocusedInteractable().equals(searchBox)) {
+                    refreshRequested = true;
+                    window.close();
                 }
 
                 if (keyStroke.getCharacter() != null && keyStroke.getCharacter() == '/') {
