@@ -38,7 +38,7 @@ public class Main {
             System.out.println("Failed to load libraries from server. Please check your connection and try again.");
             System.exit(1);
         }
-        TerminalApp terminalApp = new TerminalApp(client);
+        TerminalApp terminalApp = new TerminalApp(client, config.username());
         terminalApp.run(library);
 
     }
