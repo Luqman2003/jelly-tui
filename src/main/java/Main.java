@@ -67,7 +67,12 @@ public class Main {
         username = username.trim();
         serverUrl = serverUrl.trim();
 
-        if (!serverUrl.isEmpty() && !serverUrl.matches("(?i)^https?://.*")) {
+        if (username.isEmpty() || password.isEmpty() || serverUrl.isEmpty()) {
+            System.out.println("Username, password, and server URL are all required");
+            System.exit(1);
+        }
+
+        if (!serverUrl.matches("(?i)^https?://.*")) {
             serverUrl = "http://" + serverUrl;
             System.out.println("No protocol specified, assuming " + serverUrl);
         }
