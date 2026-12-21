@@ -152,7 +152,7 @@ public class TerminalApp {
 
         rebuildList(listBox, items, "", selected, window, showBackOption);
 
-        String helpText = "[/] Search  [Enter] Select [q] Quit" + (showBackOption ? "  [Esc] Back" : "");
+        String helpText = "[/] Search  [Enter] Select  [g/G] Top/Bottom  [q] Quit" + (showBackOption ? "  [Esc] Back" : "");
         Label helpLabel = new Label(helpText);
 
         panel.addComponent(listBox, BorderLayout.Location.CENTER);
@@ -200,6 +200,14 @@ public class TerminalApp {
                         listBox.setSelectedIndex(0);
                         listBox.takeFocus();
                     }
+                    deliverEvent.set(false);
+                }
+                if (keyStroke.getCharacter() != null && keyStroke.getCharacter() == 'g' && window.getFocusedInteractable() == listBox && listBox.getItemCount() > 0) {
+                    listBox.setSelectedIndex(0);
+                    deliverEvent.set(false);
+                }
+                if (keyStroke.getCharacter() != null && keyStroke.getCharacter() == 'G' && window.getFocusedInteractable() == listBox && listBox.getItemCount() > 0) {
+                    listBox.setSelectedIndex(listBox.getItemCount() - 1);
                     deliverEvent.set(false);
                 }
             }
