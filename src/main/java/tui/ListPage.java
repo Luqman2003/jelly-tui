@@ -44,7 +44,7 @@ class ListPage extends Page {
     }
 
     @Override
-    TextColor background() {
+    public TextColor background() {
         return TextColor.ANSI.DEFAULT;
     }
 
@@ -54,7 +54,7 @@ class ListPage extends Page {
     }
 
     @Override
-    void draw(Canvas c) {
+    public void draw(Canvas c) {
         boolean hasPanel = c.width >= NARROWEST_WITH_PANEL && selectedItem() != null;
         int panelWidth = Math.max(31, Math.min(62, c.width * 2 / 5));
         int divider = c.width - panelWidth - 4;

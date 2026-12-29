@@ -2,14 +2,13 @@ package tui;
 
 import api.dto.MediaItem;
 import artwork.ArtworkLoader;
-import com.googlecode.lanterna.TextColor;
 import com.googlecode.lanterna.input.KeyStroke;
 import com.googlecode.lanterna.input.KeyType;
 
 import java.util.List;
 
 /** A screen with a list to move through and search. */
-abstract class Page {
+abstract class Page implements View {
 
     /** What the user asked for, when it's more than moving around on the page. */
     enum Action { NONE, OPEN, BACK, REFRESH, QUIT }
@@ -30,11 +29,6 @@ abstract class Page {
     Page(ArtworkLoader artwork) {
         this.artwork = artwork;
     }
-
-    abstract void draw(Canvas c);
-
-    /** The color to fill the window with before drawing. */
-    abstract TextColor background();
 
     /** Replaces what's in the list, staying on the same item if it's still there. */
     abstract void setItems(List<MediaItem> items);

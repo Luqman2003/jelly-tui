@@ -13,6 +13,8 @@ import com.googlecode.lanterna.input.KeyType;
 import com.googlecode.lanterna.screen.Screen;
 import com.googlecode.lanterna.terminal.DefaultTerminalFactory;
 import com.googlecode.lanterna.terminal.Terminal;
+import config.Config;
+import config.ConfigManager;
 import player.MpvLauncher;
 import player.PlaybackReporter;
 
@@ -27,7 +29,7 @@ public class TerminalApp {
     private static final int POLL_MILLIS = 15;
 
     private final JellyfinClient client;
-    private final String username;
+    private final ConfigManager configManager;
     private final MpvLauncher player = new MpvLauncher();
     private final Deque<Page> pages = new ArrayDeque<>();
     private ArtworkScreen screen;
@@ -35,12 +37,13 @@ public class TerminalApp {
     /** Set by the artwork threads when there's something new to draw. */
     private volatile boolean needsDrawing = true;
 
-    public TerminalApp(JellyfinClient client, String username) {
+    public TerminalApp(JellyfinClient client, ConfigManager configManager) {
         this.client = client;
-        this.username = username;
+        this.configManager = configManager;
     }
 
-    public void run(ItemsResponse library) throws IOException {
+    /** @param saved the login from last time, or null if there is none */
+    public void run(Config saved) throws IOException {
         ImageProtocol protocol = ImageProtocol.detect(System.getenv());
         Terminal terminal = new DefaultTerminalFactory().createTerminal();
         double cellShape = protocol.isSharp()
@@ -62,14 +65,73 @@ public class TerminalApp {
                 Path folder = Path.of(System.getProperty("user.home"), ".cache", "jelly-tui");
                 artwork = new ArtworkLoader(client, folder, protocol.isSharp(), cellShape, () -> needsDrawing = true);
             }
+            Config config = signIn(saved);
+            if (config == null) return;
+            ItemsResponse library = loadLibraries();
+            if (library == null) return;
+            String username = config.username();
             String title = username != null && !username.isEmpty() ? "Jellyfin TUI - " + username : "Jellyfin TUI";
             pages.push(new ListPage(artwork, title, library.mediaItems(), null));
+            needsDrawing = true;
             browse();
         } catch (InterruptedException e) {
             throw new RuntimeException(e);
         } finally {
             screen.stopScreen();
             Runtime.getRuntime().removeShutdownHook(restoreTerminalHook);
+        }
+    }
+
+    /** Uses the saved login if it still works, and asks for a new one otherwise. Returns null if the user would rather quit. */
+    private Config signIn(Config saved) throws IOException, InterruptedException {
+        String problem = null;
+        while (saved != null) {
+            View waiting = new Notice("Connecting to " + saved.serverUrl() + "...", artwork != null);
+            draw(waiting);
+            JellyfinClient.Session session = client.checkSession(saved);
+            if (session == JellyfinClient.Session.VALID) {
+                client.loadSession(saved);
+                return saved;
+            }
+            if (session == JellyfinClient.Session.EXPIRED) {
+                problem = "Your login has expired. Please log in again.";
+                break;
+            }
+            int choice = ask(waiting, "Can't Connect", "Couldn't reach " + saved.serverUrl() + ". Is the server running, and are you online?",
+                    "Try again", "Change server", "Quit");
+            if (choice == 2) return null;
+            if (choice == 1) break;
+        }
+
+        LoginPage page = new LoginPage(client, () -> needsDrawing = true, artwork != null, saved, problem);
+        needsDrawing = true;
+        while (true) {
+            LoginPage.Action action = page.handle(nextKey(() -> draw(page)));
+            needsDrawing = true;
+            if (action == LoginPage.Action.QUIT && ask(page, "Quit", "Are you sure you want to quit?", "Yes", "No") == 0) return null;
+            if (action != LoginPage.Action.LOG_IN) continue;
+            page.show("Logging in...", false);
+            draw(page);
+            Config config = page.logIn();
+            if (config == null) continue;
+            if (!configManager.save(config)) {
+                screen.refresh(Screen.RefreshType.COMPLETE);
+                ask(page, "Warning", "Your login couldn't be saved, so you'll have to log in again next time.", "OK");
+            }
+            return config;
+        }
+    }
+
+    /** Returns null if that doesn't work and the user gives up. */
+    private ItemsResponse loadLibraries() throws IOException, InterruptedException {
+        View waiting = new Notice("Loading your libraries...", artwork != null);
+        while (true) {
+            draw(waiting);
+            ItemsResponse library = client.getLibraries();
+            if (library != null && library.mediaItems() != null) return library;
+            // The client may have printed what went wrong over the page
+            screen.refresh(Screen.RefreshType.COMPLETE);
+            if (ask(waiting, "Error", "Failed to load your libraries. Please check your connection.", "Try again", "Quit") != 0) return null;
         }
     }
 
@@ -114,12 +176,12 @@ public class TerminalApp {
         }
     }
 
-    private void draw(Page page) throws IOException {
+    private void draw(View page) throws IOException {
         drawPage(page, false);
         screen.refresh();
     }
 
-    private Canvas drawPage(Page page, boolean underDialog) {
+    private Canvas drawPage(View page, boolean underDialog) {
         Canvas canvas = new Canvas(screen, page.background(), underDialog);
         page.draw(canvas);
         return canvas;
@@ -249,7 +311,7 @@ public class TerminalApp {
     }
 
     /** Shows a dialog on top of the page, and returns which button was chosen. Esc chooses the last one. */
-    private int ask(Page page, String title, String text, String... buttons) throws IOException, InterruptedException {
+    private int ask(View page, String title, String text, String... buttons) throws IOException, InterruptedException {
         int[] chosen = {0};
         needsDrawing = true;
         while (true) {

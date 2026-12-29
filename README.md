@@ -44,7 +44,9 @@ java -jar target/jelly-tui-1.0.0.jar
 jelly-tui
 ```
 
-On first run, you'll be prompted for your Jellyfin username, password, and server URL. Credentials are saved to `~/.config/jelly-tui/config.json` for future sessions.
+On first run, you'll be asked for your server's address, username and password. A short address such as `jellyfin.example.com` or `192.168.1.5` is enough: jelly-tui looks for the server there and shows its name when it's found.
+
+Your login (but not your password) is saved to `~/.config/jelly-tui/config.json` for future sessions. To switch to another server or user, delete that file.
 
 ## Artwork
 

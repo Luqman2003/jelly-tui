@@ -1,13 +1,12 @@
 import api.JellyfinClient;
+import api.LoginException;
+import api.Server;
 import api.dto.AuthResponse;
-import api.dto.ItemsResponse;
-import api.dto.User;
 import config.Config;
 import config.ConfigManager;
 import tui.TerminalApp;
 
 import javax.imageio.ImageIO;
-import java.io.Console;
 import java.io.IOException;
 import java.util.Scanner;
 
@@ -17,91 +16,45 @@ public class Main {
         System.setProperty("java.awt.headless", "true");
         ImageIO.setUseCache(false);
 
+        // Newer versions of Java would otherwise claim to have a console when there is none
+        System.setProperty("jdk.console", "java.base");
+
         ConfigManager configManager = new ConfigManager();
         JellyfinClient client = new JellyfinClient();
-
         Config config = configManager.load();
-
-        if (config == null) {
-            // we don't have a saved config
-            // prompt user to login and enter serverUrl
-            // run jellyfinAuth, if successful, persist config to disk
-            config = authenticate(client, configManager);
-
-        } else {
-            if (!client.healthCheck(config.serverUrl(), config.accessToken())) {
-                System.out.println("Session expired, please log in again");
-                config = authenticate(client, configManager);
-            } else {
-                client.loadSession(config);
-            }
+        // Without a console, such as in a script, the login has to come from standard input
+        if (System.console() == null && (config == null || client.checkSession(config) == JellyfinClient.Session.EXPIRED)) {
+            config = readLogin(client, configManager);
         }
-
-        // At this point, config is correct under both cases and client is fine
-        ItemsResponse library = client.getLibraries();
-        if (library == null || library.mediaItems() == null) {
-            System.out.println("Failed to load libraries from server. Please check your connection and try again.");
-            System.exit(1);
-        }
-        TerminalApp terminalApp = new TerminalApp(client, config.username());
-        terminalApp.run(library);
-
+        new TerminalApp(client, configManager).run(config);
     }
 
-    private static Config authenticate(JellyfinClient client, ConfigManager configManager) {
-        Console console = System.console();
-        Config config = null;
-        String username;
-        String password;
-        String serverUrl;
-
-        if (console != null) {
-            username = console.readLine("Username: ");
-            password = new String(console.readPassword("Password: "));
-            serverUrl = console.readLine("Server URL: ");
-        } else {
-            Scanner scanner = new Scanner(System.in);
-            System.out.print("Username: ");
-            username = scanner.nextLine();
-            System.out.print("Password: ");
-            password = scanner.nextLine();
-            System.out.print("Server URL: ");
-            serverUrl = scanner.nextLine();
+    private static Config readLogin(JellyfinClient client, ConfigManager configManager) throws IOException, InterruptedException {
+        Scanner scanner = new Scanner(System.in);
+        String[] answers = new String[3];
+        String[] questions = {"Username: ", "Password: ", "Server URL: "};
+        for (int i = 0; i < questions.length; i++) {
+            System.out.print(questions[i]);
+            answers[i] = scanner.hasNextLine() ? scanner.nextLine() : "";
         }
-
-        username = username.trim();
-        serverUrl = serverUrl.trim();
-        while (serverUrl.endsWith("/")) {
-            serverUrl = serverUrl.substring(0, serverUrl.length() - 1);
-        }
-
+        String username = answers[0].trim();
         // The password may be blank: Jellyfin allows accounts without one
-        if (username.isEmpty() || serverUrl.isEmpty()) {
+        if (username.isEmpty() || answers[2].isBlank()) {
             System.out.println("Username and server URL are required");
             System.exit(1);
         }
 
-        if (!serverUrl.matches("(?i)^https?://.*")) {
-            serverUrl = "http://" + serverUrl;
-            System.out.println("No protocol specified, assuming " + serverUrl);
-        }
-
         try {
-            AuthResponse authResponse = client.auth(username, password, serverUrl);
-            if (authResponse == null) {
-                System.out.println("Login failed. Please verify your username, password, and server URL.");
-                System.exit(1);
-            }
-            // successful jellyfinauth
-            // persist config to disk now
-            User user = authResponse.user();
-            System.out.println("Logged in as " + user.name());
-            config = new Config(user.id(), username, authResponse.accessToken(), serverUrl);
+            Server server = client.findServer(answers[2]);
+            AuthResponse response = client.auth(username, answers[1], server.url());
+            System.out.println("Logged in to " + server.url() + " as " + username);
+            Config config = new Config(response.user().id(), username, response.accessToken(), server.url());
             configManager.save(config);
-        } catch (Exception e) {
-            e.printStackTrace();
+            return config;
+        } catch (LoginException e) {
+            System.out.println(e.getMessage());
             System.exit(1);
+            return null;
         }
-        return config;
     }
 }

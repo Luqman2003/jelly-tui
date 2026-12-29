@@ -88,7 +88,7 @@ class ShowPage extends Page {
     }
 
     @Override
-    TextColor background() {
+    public TextColor background() {
         if (artwork == null) return TextColor.ANSI.DEFAULT;
         Colors found = artwork.colors(colorSource());
         if (found != null) colors = found;
@@ -123,7 +123,7 @@ class ShowPage extends Page {
     }
 
     @Override
-    void draw(Canvas c) {
+    public void draw(Canvas c) {
         Style style = artwork == null ? Style.PLAIN : Style.onTint(colors);
         boolean hasPicture = artwork != null && c.width >= NARROWEST_WITH_PICTURE;
         double cell = artwork == null ? 2 : artwork.cellShape();
