@@ -100,9 +100,12 @@ public class TerminalApp {
                     screen.clear();
                     screen.newTextGraphics().putString(0, 0, "Playing " + selected.name() + "...");
                     screen.refresh();
-                    player.play(streamUrl, selected.name());
+                    int exitCode = player.play(streamUrl, selected.name());
                     screen.clear();
                     screen.refresh(Screen.RefreshType.COMPLETE);
+                    if (exitCode != 0) {
+                        showPlaybackProblem(exitCode, gui);
+                    }
                     continue;
                 }
 
@@ -116,19 +119,12 @@ public class TerminalApp {
                         screen.newTextGraphics().putString(0, 0, "Playing " + episodeLabel + "...");
                         screen.refresh();
                         int exitCode = player.play(streamUrl, episodeLabel);
-                        if (exitCode == -1) {
-                            new MessageDialogBuilder()
-                                    .setTitle("Error")
-                                    .setText("mpv is not installed. Install it from https://mpv.io")
-                                    .addButton(MessageDialogButton.OK)
-                                    .build()
-                                    .showDialog(gui);
-                            screen.clear();
-                            screen.refresh(Screen.RefreshType.COMPLETE);
-                            break;
-                        }
                         screen.clear();
                         screen.refresh(Screen.RefreshType.COMPLETE);
+                        if (exitCode != 0) {
+                            showPlaybackProblem(exitCode, gui);
+                            break;
+                        }
 
                         // Find index of current episode and check for next
                         int currentIndex = currItems.indexOf(episodeToPlay);
@@ -173,6 +169,18 @@ public class TerminalApp {
         } finally {
             screen.stopScreen();
         }
+    }
+
+    private void showPlaybackProblem(int exitCode, WindowBasedTextGUI gui) {
+        boolean notInstalled = exitCode == -1;
+        new MessageDialogBuilder()
+                .setTitle(notInstalled ? "Error" : "Playback Warning")
+                .setText(notInstalled
+                        ? "mpv is not installed. Install it from https://mpv.io"
+                        : "mpv exited with a non-zero status (code " + exitCode + ").")
+                .addButton(MessageDialogButton.OK)
+                .build()
+                .showDialog(gui);
     }
 
     public MediaItem showListScreen(String title, List<MediaItem> items, WindowBasedTextGUI gui, boolean showBackOption) throws IOException {
