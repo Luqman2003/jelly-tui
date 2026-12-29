@@ -6,12 +6,17 @@ import config.Config;
 import config.ConfigManager;
 import tui.TerminalApp;
 
+import javax.imageio.ImageIO;
 import java.io.Console;
 import java.io.IOException;
 import java.util.Scanner;
 
 public class Main {
     public static void main(String[] args) throws IOException, InterruptedException {
+        // Pictures are drawn in memory only. Otherwise macOS would show a Java icon in the Dock.
+        System.setProperty("java.awt.headless", "true");
+        ImageIO.setUseCache(false);
+
         ConfigManager configManager = new ConfigManager();
         JellyfinClient client = new JellyfinClient();
 

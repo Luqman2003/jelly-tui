@@ -5,6 +5,8 @@ A lightweight terminal UI for browsing and playing media from a [Jellyfin](https
 ## Features
 
 - Browse your Jellyfin libraries, series, and seasons from the terminal
+- Posters, episode stills and summaries beside your lists, with colors taken from the artwork
+- A title page for every show, with its own logo, which starts at the episode you're up to
 - Play episodes directly via [mpv](https://mpv.io/)
 - Fuzzy search with `/` to quickly find media
 - Auto-play next episode after playback ends
@@ -43,12 +45,33 @@ jelly-tui
 
 On first run, you'll be prompted for your Jellyfin username, password, and server URL. Credentials are saved to `~/.config/jelly-tui/config.json` for future sessions.
 
+## Artwork
+
+How artwork is drawn depends on your terminal:
+
+| Terminal                       | Artwork                                          |
+|--------------------------------|--------------------------------------------------|
+| Ghostty, kitty, iTerm2, WezTerm | Pictures                                         |
+| Others with full color, or tmux | Color blocks, with two colors in every character |
+| The rest                       | Text only                                        |
+
+To choose for yourself, set `JELLY_TUI_IMAGES` to `kitty`, `iterm`, `blocks` or `off`.
+
+Shows without a logo on your server get their name in large lettering instead. With color blocks or text only, names are plain text.
+
+iTerm2 may ask before it shows the first picture. Tick "Remember my choice" so that it doesn't ask again.
+
+The panel beside the list needs a window at least 78 columns wide. Downloaded artwork is kept in `~/.cache/jelly-tui` for 30 days.
+
 ## Keybindings
 
-| Key     | Action                          |
-|---------|---------------------------------|
-| `Enter` | Select item                     |
-| `/`     | Open search                     |
-| `Esc`   | Close search / go back          |
-| `q`     | Quit                            |
-| `...`   | Go back (in nested views)       |
+| Key                 | Action                                         |
+|---------------------|------------------------------------------------|
+| `j` / `k`, `↓` / `↑` | Move down / up                                 |
+| `g` / `G`           | Go to the top / bottom                         |
+| `h` / `l`, `←` / `→` | Previous / next season, on a show's page       |
+| `Enter`             | Open or play                                   |
+| `/`                 | Search                                         |
+| `Esc`               | Clear the search, or go back                   |
+| `r`                 | Refresh                                        |
+| `q`                 | Quit                                           |

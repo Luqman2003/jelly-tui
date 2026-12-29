@@ -66,14 +66,27 @@ public class JellyfinClient {
      }
 
      public ItemsResponse getLibraries() {
-          // * URL: serverUrl + "/Users/" + userId + "/Views"
+          return fetchItems("/Users/" + this.userId + "/Views");
+     }
+
+     public ItemsResponse getItems(String parentId) {
+          return fetchItems("/Users/" + this.userId + "/Items?ParentId=" + parentId
+                  + "&SortBy=IndexNumber&SortOrder=Ascending&Fields=Overview,Genres,ChildCount");
+     }
+
+     /** Every episode of a show, across all its seasons. */
+     public ItemsResponse getEpisodes(String seriesId) {
+          return fetchItems("/Shows/" + seriesId + "/Episodes?UserId=" + this.userId + "&Fields=Overview");
+     }
+
+     private ItemsResponse fetchItems(String path) {
           if (this.accessToken == null || this.accessToken.isEmpty()) {
                System.out.println("Must call jellyfinAuth() first");
                return null;
           }
           try {
                HttpRequest req = HttpRequest.newBuilder()
-                       .uri(URI.create(serverUrl + "/Users/" + this.userId + "/Views"))
+                       .uri(URI.create(serverUrl + path))
                        .header("Accept", "application/json")
                        .header("X-Emby-Token", this.accessToken)
                        .GET()
@@ -83,8 +96,7 @@ public class JellyfinClient {
                HttpResponse<String> response = client.send(req, HttpResponse.BodyHandlers.ofString());
                int statusCode = response.statusCode();
                if (statusCode >= 200 && statusCode < 300) {
-                    ItemsResponse itemsResponse = mapper.readValue(response.body(), ItemsResponse.class);
-                    return itemsResponse;
+                    return mapper.readValue(response.body(), ItemsResponse.class);
                }
           } catch (Exception e) {
                // TODO: implement better logging
@@ -93,32 +105,24 @@ public class JellyfinClient {
           return null;
      }
 
-     public ItemsResponse getItems(String parentId) {
-          if (this.accessToken == null || accessToken.isEmpty()) {
-               System.out.println("Must call jellyfinAuth() first");
-               return null;
-          }
-
+     /**
+      * Downloads a picture, no wider than maxWidth, in a format such as Jpg or Png. Returns null if there isn't one.
+      * Stays quiet about failures, because a missing picture isn't worth interrupting anyone for.
+      */
+     public byte[] getImage(String itemId, String imageType, String tag, int maxWidth, String format) throws InterruptedException {
           try {
                HttpRequest req = HttpRequest.newBuilder()
-                       .uri(URI.create(serverUrl + "/Users/" + this.userId + "/Items?ParentId=" + parentId + "&SortBy=IndexNumber&SortOrder=Ascending"))
-                       .header("Accept", "application/json")
+                       .uri(URI.create(serverUrl + "/Items/" + itemId + "/Images/" + imageType
+                               + "?format=" + format + "&quality=90&maxWidth=" + maxWidth + (tag == null ? "" : "&tag=" + tag)))
                        .header("X-Emby-Token", this.accessToken)
                        .GET()
-                       .timeout(Duration.ofSeconds(30))
+                       .timeout(Duration.ofSeconds(15))
                        .build();
-
-               HttpResponse<String> response = client.send(req, HttpResponse.BodyHandlers.ofString());
-               int statusCode = response.statusCode();
-               if (statusCode >= 200 && statusCode < 300) {
-                    ItemsResponse itemsResponse = mapper.readValue(response.body(), ItemsResponse.class);
-                    return itemsResponse;
-               }
-          } catch (Exception e) {
-               // TODO: implement better logging
-               e.printStackTrace();
+               HttpResponse<byte[]> response = client.send(req, HttpResponse.BodyHandlers.ofByteArray());
+               return response.statusCode() == 200 ? response.body() : null;
+          } catch (IOException | IllegalArgumentException e) {
+               return null;
           }
-          return null;
      }
 
      public boolean healthCheck(String serverUrl, String accessToken) {
