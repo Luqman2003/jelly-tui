@@ -28,11 +28,12 @@ public class MpvLauncher {
     /**
      * Plays a video and waits until mpv is closed.
      *
+     * @param header     an HTTP header to request the video with, which is kept private
      * @param startAt    where to start, in seconds, or null to leave it to mpv
      * @param onPosition called on another thread, many times a second, with where mpv is
      * @return mpv's exit code, or -1 if mpv could not be started
      */
-    public int play(String streamUrl, String title, Double startAt, Consumer<Position> onPosition) throws InterruptedException {
+    public int play(String streamUrl, String header, String title, Double startAt, Consumer<Position> onPosition) throws InterruptedException {
         List<String> command = new ArrayList<>(List.of("mpv", "--title=" + title));
         if (startAt != null) {
             command.add(String.format(Locale.ROOT, "--start=%.3f", startAt));
@@ -40,15 +41,22 @@ public class MpvLauncher {
             command.add("--resume-playback=no");
         }
 
-        // Only this user can open the folder, because whoever can reach the socket controls mpv
+        // Only this user can open the folder: whoever can reach the socket controls mpv, and the header holds the access token
         Path folder = null;
         Path socket = null;
+        Path options = null;
         try {
             folder = Files.createTempDirectory("jelly-tui");
             socket = folder.resolve("mpv");
             command.add("--input-ipc-server=" + socket);
+            options = folder.resolve("options");
+            // For when jelly-tui is closed while a video plays. Java starts with the last one.
+            for (Path path : List.of(folder, socket, options)) path.toFile().deleteOnExit();
+            // The number is mpv's way of quoting: how many bytes follow
+            Files.writeString(options, "http-header-fields-append=%" + header.getBytes(StandardCharsets.UTF_8).length + "%" + header + "\n");
+            command.add("--include=" + options);
         } catch (IOException e) {
-            // It can still play, just without knowing the position
+            // Try anyway, without the position or the header. Not every server asks for one.
         }
         command.add(streamUrl);
 
@@ -65,6 +73,7 @@ public class MpvLauncher {
             return -1;
         } finally {
             delete(socket);
+            delete(options);
             delete(folder);
         }
     }

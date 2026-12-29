@@ -205,6 +205,12 @@ public class TerminalApp {
 
     /** Returns whether it played without problems. */
     private boolean play(Page page, MediaItem item, String label) throws IOException, InterruptedException {
+        // The user may have watched some of it on another device since the page was loaded
+        showStatus(page, "Loading " + label + "...");
+        MediaItem latest = client.getItem(item.id());
+        page.setStatus(null);
+        if (latest != null && latest.userData() != null) item = latest;
+
         Double startAt = null;
         if (item.resumeAt() > 0) {
             int choice = ask(page, "Continue Watching", "You stopped at " + clock(item.resumeAt()) + ".", "Resume", "Start over", "Cancel");
@@ -217,7 +223,7 @@ public class TerminalApp {
         canvas.text(0, 0, "Playing " + label + "...", TextColor.ANSI.DEFAULT);
         screen.refresh();
         PlaybackReporter reporter = new PlaybackReporter(client, item);
-        int exitCode = player.play(client.getStreamUrl(item.id()), label, startAt, reporter::update);
+        int exitCode = player.play(client.getStreamUrl(item.id()), client.getStreamHeader(), label, startAt, reporter::update);
 
         page.setStatus(reporter.hasPlayed() ? "Saving your place..." : null);
         drawPage(page, false);

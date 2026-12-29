@@ -153,12 +153,12 @@ class ListPage extends Page {
             y = pictureRows + 3;
         } else {
             if (pictureRows > 0) y = pictureRows + 3;
-            for (String line : Canvas.wrap(item.name(), width, 2)) c.bold(x, y++, line, style.accent());
+            for (String line : Canvas.wrap(item.name(), width, 2)) c.bold(x, y++, line, style.strong());
             for (String fact : item.isEpisode() ? List.of(episodeFacts(item)) : facts(item)) {
                 c.text(x, y++, Canvas.cut(fact, width), style.quiet());
             }
             if (item.progress() > 0 && item.progress() < 1) {
-                c.progressBar(x, y++, width, item.progress(), style.accent(), style.line(), c.background);
+                c.progressBar(x, y++, width, item.progress(), style.strong(), style.line(), c.background);
             }
             y++;
         }

@@ -27,8 +27,8 @@ public enum ImageProtocol {
         String colors = env.getOrDefault("COLORTERM", "");
         boolean fullColor = colors.equals("truecolor") || colors.equals("24bit");
 
-        // tmux and screen drop the image codes, whatever terminal they run in
-        if (env.containsKey("TMUX") || term.startsWith("screen") || term.startsWith("tmux")) {
+        // tmux, Zellij and screen drop the image codes, whatever terminal they run in
+        if (env.containsKey("TMUX") || env.containsKey("ZELLIJ") || term.startsWith("screen") || term.startsWith("tmux")) {
             return fullColor ? BLOCKS : OFF;
         }
         if (program.equals("ghostty") || term.contains("ghostty") || term.contains("kitty")) return KITTY;

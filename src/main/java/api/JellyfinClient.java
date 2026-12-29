@@ -3,6 +3,7 @@ package api;
 import api.dto.AuthRequest;
 import api.dto.AuthResponse;
 import api.dto.ItemsResponse;
+import api.dto.MediaItem;
 import api.dto.PlaybackReport;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import config.Config;
@@ -78,6 +79,23 @@ public class JellyfinClient {
      /** Every episode of a show, across all its seasons. */
      public ItemsResponse getEpisodes(String seriesId) {
           return fetchItems("/Shows/" + seriesId + "/Episodes?UserId=" + this.userId + "&Fields=Overview");
+     }
+
+     /** One item as the server knows it now, or null if it can't be loaded. Quiet about failures, because there's an older copy to use. */
+     public MediaItem getItem(String itemId) throws InterruptedException {
+          try {
+               HttpRequest req = HttpRequest.newBuilder()
+                       .uri(URI.create(serverUrl + "/Users/" + this.userId + "/Items/" + itemId))
+                       .header("Accept", "application/json")
+                       .header("X-Emby-Token", this.accessToken)
+                       .GET()
+                       .timeout(Duration.ofSeconds(5))
+                       .build();
+               HttpResponse<String> response = client.send(req, HttpResponse.BodyHandlers.ofString());
+               return response.statusCode() == 200 ? mapper.readValue(response.body(), MediaItem.class) : null;
+          } catch (IOException e) {
+               return null;
+          }
      }
 
      private ItemsResponse fetchItems(String path) {
@@ -178,11 +196,13 @@ public class JellyfinClient {
           this.userId = config.userId();
      }
 
+     /** Doesn't include the access token, because everyone on this computer can see the links that programs are started with. */
      public String getStreamUrl(String itemId) {
-          if (this.accessToken == null || this.accessToken.isEmpty()) {
-               System.out.println("Must call jellyfinAuth() first");
-               return null;
-          }
-          return serverUrl + "/Videos/" + itemId + "/stream?static=true&api_key=" + accessToken;
+          return serverUrl + "/Videos/" + itemId + "/stream?static=true";
+     }
+
+     /** The HTTP header that a stream has to be requested with. */
+     public String getStreamHeader() {
+          return "X-Emby-Token: " + accessToken;
      }
 }

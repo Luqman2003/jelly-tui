@@ -138,18 +138,18 @@ abstract class Page {
     /** Draws the keys that work here, or the search box, or what's loading. */
     protected void drawHelp(Canvas c, int x, int y, Style style, String... keysAndNames) {
         if (status != null) {
-            c.bold(x, y, Canvas.cut(status, c.width - x - 2), style.accent());
+            c.bold(x, y, Canvas.cut(status, c.width - x - 2), style.strong());
             return;
         }
         if (searching) {
-            c.bold(x, y, "/", style.accent());
+            c.bold(x, y, "/", style.strong());
             c.text(x + 1, y, filter + "▏", style.text());
             return;
         }
         for (int i = 0; i < keysAndNames.length; i += 2) {
             String keys = keysAndNames[i], name = keysAndNames[i + 1];
             if (x + keys.length() + 1 + name.length() > c.width - 2) return;
-            c.bold(x, y, keys, style.accent());
+            c.bold(x, y, keys, style.strong());
             c.text(x + keys.length() + 1, y, name, style.quiet());
             x += keys.length() + name.length() + 3;
         }

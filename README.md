@@ -53,7 +53,7 @@ How artwork is drawn depends on your terminal:
 | Terminal                       | Artwork                                          |
 |--------------------------------|--------------------------------------------------|
 | Ghostty, kitty, iTerm2, WezTerm | Pictures                                         |
-| Others with full color, or tmux | Color blocks, with two colors in every character |
+| Others with full color, tmux, Zellij | Color blocks, with two colors in every character |
 | The rest                       | Text only                                        |
 
 To choose for yourself, set `JELLY_TUI_IMAGES` to `kitty`, `iterm`, `blocks` or `off`.
