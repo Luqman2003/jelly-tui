@@ -66,6 +66,9 @@ public class Main {
 
         username = username.trim();
         serverUrl = serverUrl.trim();
+        while (serverUrl.endsWith("/")) {
+            serverUrl = serverUrl.substring(0, serverUrl.length() - 1);
+        }
 
         if (!serverUrl.isEmpty() && !serverUrl.matches("(?i)^https?://.*")) {
             serverUrl = "http://" + serverUrl;
