@@ -223,10 +223,13 @@ public class TerminalApp {
             String displayName;
             if (item.type().equals("Episode")) {
                 displayName = "Episode " + item.indexNumber() + " - " + item.name();
-            } else if (item.type().equals("Movie") && item.productionYear() != null) {
-                displayName = item.name() + " (" + item.productionYear() + ")";
+            } else if (item.type().equals("Movie")) {
+                displayName = item.productionYear() != null
+                        ? item.name() + " (" + item.productionYear() + ")"
+                        : item.name();
             } else {
-                displayName = item.name();
+                // Not directly playable, so mark it as a folder to drill into
+                displayName = item.name() + " →";
             }
             // replace with isSubsequenceMatch once it's implemented for fuzzy search
             if (filter.isEmpty() || isSubsequenceMatch(filter, displayName)) {
