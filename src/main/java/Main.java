@@ -70,7 +70,13 @@ public class Main {
             serverUrl = serverUrl.substring(0, serverUrl.length() - 1);
         }
 
-        if (!serverUrl.isEmpty() && !serverUrl.matches("(?i)^https?://.*")) {
+        // The password may be blank: Jellyfin allows accounts without one
+        if (username.isEmpty() || serverUrl.isEmpty()) {
+            System.out.println("Username and server URL are required");
+            System.exit(1);
+        }
+
+        if (!serverUrl.matches("(?i)^https?://.*")) {
             serverUrl = "http://" + serverUrl;
             System.out.println("No protocol specified, assuming " + serverUrl);
         }
