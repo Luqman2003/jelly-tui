@@ -157,7 +157,9 @@ public class TerminalApp {
 
         rebuildList(listBox, items, "", selected, window, showBackOption);
 
-        String helpText = "[/] Search  [j/k] Down/Up  [Enter] Select [q] Quit" + (showBackOption ? "  [Esc] Back" : "");
+        // Two lines, because the keys don't fit across an 80-column terminal
+        String helpText = "[/] Search  [j/k] Down/Up  [g/G] Top/Bottom  [Enter] Select\n"
+                + "[q] Quit" + (showBackOption ? "  [Esc] Back" : "");
         Label helpLabel = new Label(helpText);
 
         panel.addComponent(listBox, BorderLayout.Location.CENTER);
@@ -219,6 +221,14 @@ public class TerminalApp {
                         listBox.setSelectedIndex(0);
                         listBox.takeFocus();
                     }
+                    deliverEvent.set(false);
+                }
+                if (keyStroke.getCharacter() != null && keyStroke.getCharacter() == 'g' && window.getFocusedInteractable() == listBox && listBox.getItemCount() > 0) {
+                    listBox.setSelectedIndex(0);
+                    deliverEvent.set(false);
+                }
+                if (keyStroke.getCharacter() != null && keyStroke.getCharacter() == 'G' && window.getFocusedInteractable() == listBox && listBox.getItemCount() > 0) {
+                    listBox.setSelectedIndex(listBox.getItemCount() - 1);
                     deliverEvent.set(false);
                 }
             }
