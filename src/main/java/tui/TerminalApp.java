@@ -3,57 +3,54 @@ package tui;
 import api.JellyfinClient;
 import api.dto.ItemsResponse;
 import api.dto.MediaItem;
+import artwork.ArtworkLoader;
+import artwork.ArtworkScreen;
+import artwork.Colors;
+import artwork.ImageProtocol;
 import com.googlecode.lanterna.TextColor;
-import com.googlecode.lanterna.graphics.SimpleTheme;
-import com.googlecode.lanterna.graphics.Theme;
-import com.googlecode.lanterna.gui2.*;
-import com.googlecode.lanterna.gui2.dialogs.MessageDialogBuilder;
-import com.googlecode.lanterna.gui2.dialogs.MessageDialogButton;
 import com.googlecode.lanterna.input.KeyStroke;
 import com.googlecode.lanterna.input.KeyType;
 import com.googlecode.lanterna.screen.Screen;
 import com.googlecode.lanterna.terminal.DefaultTerminalFactory;
+import com.googlecode.lanterna.terminal.Terminal;
+import config.Config;
+import config.ConfigManager;
 import player.MpvLauncher;
-import tui.dto.ScreenState;
+import player.PlaybackReporter;
 
 import java.io.IOException;
+import java.nio.file.Path;
 import java.util.ArrayDeque;
-import java.util.Collections;
 import java.util.Deque;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicReference;
 
 public class TerminalApp {
 
-    private JellyfinClient client;
-    private boolean quitSelected = false;
-    private boolean refreshRequested = false;
-    Deque<ScreenState> stack;
-    private final Theme theme = SimpleTheme.makeTheme(
-            true, // activeIsBold
-            TextColor.ANSI.DEFAULT, // baseForeground
-            TextColor.ANSI.DEFAULT, // baseBackground
-            TextColor.ANSI.DEFAULT, // editableForeground
-            TextColor.ANSI.DEFAULT, // editableBackground
-            TextColor.ANSI.BLUE, // selectedForeground
-            TextColor.ANSI.DEFAULT, // selectedBackground
-            TextColor.ANSI.DEFAULT  // guiBackground
-    );
-    MpvLauncher player;
+    private static final int POLL_MILLIS = 15;
 
-    private final String username;
+    private final JellyfinClient client;
+    private final ConfigManager configManager;
+    private final MpvLauncher player = new MpvLauncher();
+    private final Deque<Page> pages = new ArrayDeque<>();
+    private ArtworkScreen screen;
+    private ArtworkLoader artwork;
+    /** Set by the artwork threads when there's something new to draw. */
+    private volatile boolean needsDrawing = true;
 
-    public TerminalApp(JellyfinClient client, String username) {
+    public TerminalApp(JellyfinClient client, ConfigManager configManager) {
         this.client = client;
-        this.username = username;
-        this.stack = new ArrayDeque<>();
-        this.player = new MpvLauncher();
+        this.configManager = configManager;
     }
 
-    public void run(ItemsResponse library) throws IOException {
-        Screen screen = new DefaultTerminalFactory().createScreen();
+    /** @param saved the login from last time, or null if there is none */
+    public void run(Config saved) throws IOException {
+        ImageProtocol protocol = ImageProtocol.detect(System.getenv());
+        Terminal terminal = new DefaultTerminalFactory().createTerminal();
+        double cellShape = protocol.isSharp()
+                ? ArtworkScreen.askCellShape(System.in, System.out) : ArtworkScreen.USUAL_CELL_SHAPE;
+        screen = new ArtworkScreen(terminal, protocol, System.out);
         screen.startScreen();
+        screen.setCursorPosition(null);
         // Without this, a Ctrl+C or other abrupt JVM exit skips the finally
         // block below and leaves the terminal stuck in raw/alternate-screen mode.
         Thread restoreTerminalHook = new Thread(() -> {
@@ -63,119 +60,20 @@ public class TerminalApp {
             }
         });
         Runtime.getRuntime().addShutdownHook(restoreTerminalHook);
-        WindowBasedTextGUI gui = new MultiWindowTextGUI(screen);
-        String title = username != null && !username.isEmpty() ? "Jellyfin TUI - " + username : "Jellyfin TUI";
-        MediaItem selected;
-        List<MediaItem> currItems = library.mediaItems();
-        String currentParentId = null;
-
         try {
-            while (true) {
-                selected = showListScreen(title, currItems, gui, !stack.isEmpty());
-
-                if (quitSelected) {
-                    break;
-                }
-
-                if (refreshRequested) {
-                    refreshRequested = false;
-                    ItemsResponse refreshed = currentParentId == null
-                            ? client.getLibraries()
-                            : client.getItems(currentParentId);
-                    if (refreshed == null || refreshed.mediaItems() == null) {
-                        new MessageDialogBuilder()
-                                .setTitle("Error")
-                                .setText("Failed to refresh. Please check your connection and try again.")
-                                .addButton(MessageDialogButton.OK)
-                                .build()
-                                .showDialog(gui);
-                        continue;
-                    }
-                    currItems = refreshed.mediaItems();
-                    continue;
-                }
-
-                if (selected == null) {
-                    // back was chosen
-                    ScreenState prev = stack.pop();
-                    title = prev.title();
-                    currItems = prev.items();
-                    currentParentId = prev.parentId();
-                    continue;
-                }
-
-                if (selected.type().equals("Movie")) {
-                    String streamUrl = client.getStreamUrl(selected.id());
-                    screen.clear();
-                    screen.newTextGraphics().putString(0, 0, "Playing " + selected.name() + "...");
-                    screen.refresh();
-                    int exitCode = player.play(streamUrl, selected.name());
-                    screen.clear();
-                    screen.refresh(Screen.RefreshType.COMPLETE);
-                    if (exitCode != 0) {
-                        showPlaybackProblem(exitCode, gui);
-                    }
-                    continue;
-                }
-
-                if (selected.type().equals("Episode")) {
-                    MediaItem episodeToPlay = selected;
-
-                    while (episodeToPlay != null) {
-                        String streamUrl = client.getStreamUrl(episodeToPlay.id());
-                        String episodeLabel = "Episode " + episodeToPlay.indexNumber() + " - " + episodeToPlay.name();
-                        screen.clear();
-                        screen.newTextGraphics().putString(0, 0, "Playing " + episodeLabel + "...");
-                        screen.refresh();
-                        int exitCode = player.play(streamUrl, episodeLabel);
-                        screen.clear();
-                        screen.refresh(Screen.RefreshType.COMPLETE);
-                        if (exitCode != 0) {
-                            showPlaybackProblem(exitCode, gui);
-                            break;
-                        }
-
-                        // Find index of current episode and check for next
-                        int currentIndex = currItems.indexOf(episodeToPlay);
-                        if (currentIndex < 0 || currentIndex + 1 >= currItems.size()) break;
-
-                        MediaItem next = currItems.get(currentIndex + 1);
-                        if (!next.type().equals("Episode")) break;
-
-                        String nextLabel = "Episode " + next.indexNumber() + " - " + next.name();
-                        MessageDialogButton result = new MessageDialogBuilder()
-                                .setTitle("Next Episode")
-                                .setText("Play " + nextLabel + "?")
-                                .addButton(MessageDialogButton.Yes)
-                                .addButton(MessageDialogButton.No)
-                                .build()
-                                .showDialog(gui);
-
-                        if (result != MessageDialogButton.Yes) break;
-                        episodeToPlay = next;
-                    }
-                    continue;
-                }
-
-                // drill in
-                screen.clear();
-                screen.newTextGraphics().putString(0, 0, "Loading " + selected.name() + "...");
-                screen.refresh();
-                ItemsResponse nextItems = client.getItems(selected.id());
-                if (nextItems == null || nextItems.mediaItems() == null) {
-                    new MessageDialogBuilder()
-                            .setTitle("Error")
-                            .setText("Failed to load items. Please check your connection and try again.")
-                            .addButton(MessageDialogButton.OK)
-                            .build()
-                            .showDialog(gui);
-                    continue;
-                }
-                stack.push(new ScreenState(title, currItems, currentParentId));
-                title = selected.name();
-                currentParentId = selected.id();
-                currItems = nextItems.mediaItems();
+            if (protocol != ImageProtocol.OFF) {
+                Path folder = Path.of(System.getProperty("user.home"), ".cache", "jelly-tui");
+                artwork = new ArtworkLoader(client, folder, protocol.isSharp(), cellShape, () -> needsDrawing = true);
             }
+            Config config = signIn(saved);
+            if (config == null) return;
+            ItemsResponse library = loadLibraries();
+            if (library == null) return;
+            String username = config.username();
+            String title = username != null && !username.isEmpty() ? "Jellyfin TUI - " + username : "Jellyfin TUI";
+            pages.push(new ListPage(artwork, title, library.mediaItems(), null));
+            needsDrawing = true;
+            browse();
         } catch (InterruptedException e) {
             throw new RuntimeException(e);
         } finally {
@@ -184,162 +82,280 @@ public class TerminalApp {
         }
     }
 
-    private void showPlaybackProblem(int exitCode, WindowBasedTextGUI gui) {
-        boolean notInstalled = exitCode == -1;
-        new MessageDialogBuilder()
-                .setTitle(notInstalled ? "Error" : "Playback Warning")
-                .setText(notInstalled
-                        ? "mpv is not installed. Install it from https://mpv.io"
-                        : "mpv exited with a non-zero status (code " + exitCode + ").")
-                .addButton(MessageDialogButton.OK)
-                .build()
-                .showDialog(gui);
-    }
-
-    public MediaItem showListScreen(String title, List<MediaItem> items, WindowBasedTextGUI gui, boolean showBackOption) throws IOException {
-        Panel panel = new Panel(new BorderLayout());
-        ActionListBox listBox = new ActionListBox();
-        String windowTitle = items.isEmpty() ? title
-                : title + " (" + items.size() + (items.size() == 1 ? " item)" : " items)");
-        BasicWindow window = new BasicWindow(windowTitle);
-        AtomicReference<MediaItem> selected = new AtomicReference<>();
-        TextBox searchBox = new TextBox();
-
-        rebuildList(listBox, items, "", selected, window, showBackOption);
-
-        // Two lines, because the keys don't fit across an 80-column terminal
-        String helpText = "[/] Search  [j/k] Down/Up  [g/G] Top/Bottom  [Enter] Select\n"
-                + "[r] Refresh  [q] Quit" + (showBackOption ? "  [Esc] Back" : "");
-        Label helpLabel = new Label(helpText);
-
-        panel.addComponent(listBox, BorderLayout.Location.CENTER);
-        panel.addComponent(helpLabel, BorderLayout.Location.BOTTOM);
-        window.setComponent(panel);
-        window.setHints(Collections.singletonList(Window.Hint.FULL_SCREEN));
-        gui.setTheme(theme);
-
-        window.addWindowListener(new WindowListenerAdapter() {
-            @Override
-            public void onInput(Window basePane, KeyStroke keyStroke, AtomicBoolean deliverEvent) {
-                if (keyStroke.getCharacter() != null && keyStroke.getCharacter() == 'q' && !window.getFocusedInteractable().equals(searchBox)) {
-                    MessageDialogButton confirm = new MessageDialogBuilder()
-                            .setTitle("Quit")
-                            .setText("Are you sure you want to quit?")
-                            .addButton(MessageDialogButton.Yes)
-                            .addButton(MessageDialogButton.No)
-                            .build()
-                            .showDialog(gui);
-                    if (confirm == MessageDialogButton.Yes) {
-                        window.close();
-                        quitSelected = true;
-                    }
-                    deliverEvent.set(false);
-                }
-
-                if (keyStroke.getCharacter() != null && keyStroke.getCharacter() == 'r' && !window.getFocusedInteractable().equals(searchBox)) {
-                    refreshRequested = true;
-                    window.close();
-                }
-
-                if (keyStroke.getCharacter() != null && keyStroke.getCharacter() == '/') {
-                    panel.removeComponent(helpLabel);
-                    panel.addComponent(searchBox, BorderLayout.Location.BOTTOM);
-                    searchBox.takeFocus();
-                    deliverEvent.set(false);
-                }
-                if (keyStroke.getKeyType() == KeyType.Escape) {
-                    panel.removeComponent(searchBox);
-                    searchBox.setText("");
-                    panel.addComponent(helpLabel, BorderLayout.Location.BOTTOM);
-                    listBox.takeFocus();
-                    deliverEvent.set(false);
-                }
-                if (keyStroke.getCharacter() != null && keyStroke.getCharacter() == 'j' && window.getFocusedInteractable() == listBox) {
-                    int index = listBox.getSelectedIndex();
-                    if (index >= 0 && index < listBox.getItemCount() - 1) {
-                        listBox.setSelectedIndex(index + 1);
-                    }
-                    deliverEvent.set(false);
-                }
-                if (keyStroke.getCharacter() != null && keyStroke.getCharacter() == 'k' && window.getFocusedInteractable() == listBox) {
-                    int index = listBox.getSelectedIndex();
-                    if (index > 0) {
-                        listBox.setSelectedIndex(index - 1);
-                    }
-                    deliverEvent.set(false);
-                }
-                if (keyStroke.getKeyType() == KeyType.Enter && window.getFocusedInteractable() == searchBox) {
-                    if (listBox.getItemCount() > 1) {
-                        listBox.setSelectedIndex(1);
-                        listBox.takeFocus();
-                    } else if (listBox.getItemCount() > 0 && listBox.getItemCount() < 2) {
-                        listBox.setSelectedIndex(0);
-                        listBox.takeFocus();
-                    }
-                    deliverEvent.set(false);
-                }
-                if (keyStroke.getCharacter() != null && keyStroke.getCharacter() == 'g' && window.getFocusedInteractable() == listBox && listBox.getItemCount() > 0) {
-                    listBox.setSelectedIndex(0);
-                    deliverEvent.set(false);
-                }
-                if (keyStroke.getCharacter() != null && keyStroke.getCharacter() == 'G' && window.getFocusedInteractable() == listBox && listBox.getItemCount() > 0) {
-                    listBox.setSelectedIndex(listBox.getItemCount() - 1);
-                    deliverEvent.set(false);
-                }
+    /** Uses the saved login if it still works, and asks for a new one otherwise. Returns null if the user would rather quit. */
+    private Config signIn(Config saved) throws IOException, InterruptedException {
+        String problem = null;
+        while (saved != null) {
+            View waiting = new Notice("Connecting to " + saved.serverUrl() + "...", artwork != null);
+            draw(waiting);
+            JellyfinClient.Session session = client.checkSession(saved);
+            if (session == JellyfinClient.Session.VALID) {
+                client.loadSession(saved);
+                return saved;
             }
-        });
+            if (session == JellyfinClient.Session.EXPIRED) {
+                problem = "Your login has expired. Please log in again.";
+                break;
+            }
+            int choice = ask(waiting, "Can't Connect", "Couldn't reach " + saved.serverUrl() + ". Is the server running, and are you online?",
+                    "Try again", "Change server", "Quit");
+            if (choice == 2) return null;
+            if (choice == 1) break;
+        }
 
-        searchBox.setTextChangeListener((newText, byUser) -> {
-            rebuildList(listBox, items, newText, selected, window, showBackOption);
-        });
-        gui.addWindowAndWait(window);
-
-        return selected.get();
+        LoginPage page = new LoginPage(client, () -> needsDrawing = true, artwork != null, saved, problem);
+        needsDrawing = true;
+        while (true) {
+            LoginPage.Action action = page.handle(nextKey(() -> draw(page)));
+            needsDrawing = true;
+            if (action == LoginPage.Action.QUIT && ask(page, "Quit", "Are you sure you want to quit?", "Yes", "No") == 0) return null;
+            if (action != LoginPage.Action.LOG_IN) continue;
+            page.show("Logging in...", false);
+            draw(page);
+            Config config = page.logIn();
+            if (config == null) continue;
+            if (!configManager.save(config)) {
+                screen.refresh(Screen.RefreshType.COMPLETE);
+                ask(page, "Warning", "Your login couldn't be saved, so you'll have to log in again next time.", "OK");
+            }
+            return config;
+        }
     }
 
-    private void rebuildList(ActionListBox listBox, List<MediaItem> items, String filter,
-                             AtomicReference<MediaItem> selected, BasicWindow window, boolean showBackOption) {
-        listBox.clearItems();
-        if (showBackOption) {
-            listBox.addItem("...", window::close);
+    /** Returns null if that doesn't work and the user gives up. */
+    private ItemsResponse loadLibraries() throws IOException, InterruptedException {
+        View waiting = new Notice("Loading your libraries...", artwork != null);
+        while (true) {
+            draw(waiting);
+            ItemsResponse library = client.getLibraries();
+            if (library != null && library.mediaItems() != null) return library;
+            // The client may have printed what went wrong over the page
+            screen.refresh(Screen.RefreshType.COMPLETE);
+            if (ask(waiting, "Error", "Failed to load your libraries. Please check your connection.", "Try again", "Quit") != 0) return null;
         }
-        int matchCount = 0;
-        for (MediaItem item : items) {
-            String displayName;
-            if (item.type().equals("Episode")) {
-                displayName = "Episode " + item.indexNumber() + " - " + item.name();
-            } else if (item.type().equals("Movie")) {
-                displayName = item.productionYear() != null
-                        ? item.name() + " (" + item.productionYear() + ")"
-                        : item.name();
+    }
+
+    private void browse() throws IOException, InterruptedException {
+        while (true) {
+            Page page = pages.peek();
+            KeyStroke key = nextKey(() -> draw(page));
+            switch (page.handle(key)) {
+                case OPEN -> open(page, page.selectedItem());
+                case REFRESH -> refresh(page);
+                case BACK -> {
+                    if (pages.size() > 1) pages.pop();
+                    if (pages.peek().outdated) update(pages.peek());
+                }
+                case QUIT -> {
+                    if (key.getKeyType() == KeyType.EOF
+                            || ask(page, "Quit", "Are you sure you want to quit?", "Yes", "No") == 0) return;
+                }
+                case NONE -> { }
+            }
+            needsDrawing = true;
+        }
+    }
+
+    private interface Drawing {
+        void draw() throws IOException;
+    }
+
+    /** Waits for a key, drawing again whenever artwork arrives or the window changes size. */
+    private KeyStroke nextKey(Drawing drawing) throws IOException, InterruptedException {
+        while (true) {
+            // Keys go first: sending a picture takes a moment, and there's no use in one that's already been moved past
+            KeyStroke key = screen.pollInput();
+            if (key != null) return key;
+            if (screen.doResizeIfNecessary() != null) needsDrawing = true;
+            if (needsDrawing) {
+                needsDrawing = false;
+                drawing.draw();
             } else {
-                // Not directly playable, so mark it as a folder to drill into
-                displayName = item.name() + " →";
+                Thread.sleep(POLL_MILLIS);
             }
-            // replace with isSubsequenceMatch once it's implemented for fuzzy search
-            if (filter.isEmpty() || isSubsequenceMatch(filter, displayName)) {
-                matchCount++;
-                listBox.addItem(displayName, () -> {
-                    selected.set(item);
-                    window.close();
-                });
-            }
-        }
-        if (matchCount == 0) {
-            String message = filter.isEmpty() ? "(No items found)" : "(No matches for \"" + filter + "\")";
-            listBox.addItem(message, () -> {});
         }
     }
 
-    private boolean isSubsequenceMatch(String search, String target) {
-        search = search.toLowerCase();
-        target = target.toLowerCase();
-        int i = 0;
-        for (char c : target.toCharArray()) {
-            if (i < search.length() && c == search.toCharArray()[i]) {
-                i++;
+    private void draw(View page) throws IOException {
+        drawPage(page, false);
+        screen.refresh();
+    }
+
+    private Canvas drawPage(View page, boolean underDialog) {
+        Canvas canvas = new Canvas(screen, page.background(), underDialog);
+        page.draw(canvas);
+        return canvas;
+    }
+
+    private void open(Page page, MediaItem item) throws IOException, InterruptedException {
+        if (item.isMovie()) {
+            play(page, item, item.name());
+        } else if (item.isEpisode()) {
+            playEpisodes(page, item);
+        } else {
+            showStatus(page, "Loading " + item.name() + "...");
+            ItemsResponse inside = item.isSeries() ? client.getEpisodes(item.id()) : client.getItems(item.id());
+            page.setStatus(null);
+            if (inside == null || inside.mediaItems() == null) {
+                showError(page, "Failed to load items. Please check your connection and try again.");
+            } else if (item.isSeries()) {
+                pages.push(new ShowPage(artwork, item, inside.mediaItems()));
+            } else {
+                pages.push(new ListPage(artwork, item.name(), inside.mediaItems(), item.id()));
             }
         }
-        return i == search.length();
+    }
+
+    private void refresh(Page page) throws IOException, InterruptedException {
+        if (artwork != null) artwork.forgetFailures();
+        showStatus(page, "Refreshing...");
+        ItemsResponse latest = fetch(page);
+        page.setStatus(null);
+        if (latest == null) showError(page, "Failed to refresh. Please check your connection and try again.");
+        else page.setItems(latest.mediaItems());
+    }
+
+    /** Refreshes what has been watched. If that fails the page is still usable, so it isn't worth an error. */
+    private void update(Page page) throws IOException {
+        showStatus(page, "Updating...");
+        ItemsResponse latest = fetch(page);
+        page.setStatus(null);
+        if (latest != null) page.setItems(latest.mediaItems());
+        // The client may have printed what went wrong over the page
+        else screen.refresh(Screen.RefreshType.COMPLETE);
+    }
+
+    /** Loads what's on a page again. Returns null if that didn't work. */
+    private ItemsResponse fetch(Page page) {
+        page.outdated = false;
+        ItemsResponse latest;
+        if (page instanceof ShowPage showPage) latest = client.getEpisodes(showPage.show.id());
+        else if (((ListPage) page).parentId == null) latest = client.getLibraries();
+        else latest = client.getItems(((ListPage) page).parentId);
+        return latest == null || latest.mediaItems() == null ? null : latest;
+    }
+
+    private void showStatus(Page page, String status) throws IOException {
+        page.setStatus(status);
+        draw(page);
+    }
+
+    private void showError(Page page, String text) throws IOException, InterruptedException {
+        // The client may have printed what went wrong over the page
+        screen.refresh(Screen.RefreshType.COMPLETE);
+        ask(page, "Error", text, "OK");
+    }
+
+    /** Plays an episode, then offers the one after it, for as long as the user keeps saying yes. */
+    private void playEpisodes(Page page, MediaItem episode) throws IOException, InterruptedException {
+        while (play(page, episode, Page.episodeLabel(episode))) {
+            MediaItem next = episodeAfter(episode, page.items());
+            if (next == null) return;
+            if (ask(page, "Next Episode", "Play " + Page.episodeLabel(next) + "?", "Yes", "No") != 0) return;
+            episode = next;
+            page.select(episode);
+        }
+    }
+
+    private static MediaItem episodeAfter(MediaItem episode, List<MediaItem> items) {
+        // Compare ids, because playing an episode changes what has been watched of it
+        for (int i = 0; i + 1 < items.size(); i++) {
+            if (items.get(i).id().equals(episode.id())) return items.get(i + 1).isEpisode() ? items.get(i + 1) : null;
+        }
+        return null;
+    }
+
+    /** Returns whether it played without problems. */
+    private boolean play(Page page, MediaItem item, String label) throws IOException, InterruptedException {
+        // The user may have watched some of it on another device since the page was loaded
+        showStatus(page, "Loading " + label + "...");
+        MediaItem latest = client.getItem(item.id());
+        page.setStatus(null);
+        if (latest != null && latest.userData() != null) item = latest;
+
+        Double startAt = null;
+        if (item.resumeAt() > 0) {
+            int choice = ask(page, "Continue Watching", "You stopped at " + clock(item.resumeAt()) + ".", "Resume", "Start over", "Cancel");
+            if (choice == 2) return false;
+            startAt = choice == 0 ? item.resumeAt() : 0;
+        }
+
+        // mpv writes to the same terminal, so leave it an empty screen
+        Canvas canvas = new Canvas(screen, TextColor.ANSI.DEFAULT, false);
+        canvas.text(0, 0, "Playing " + label + "...", TextColor.ANSI.DEFAULT);
+        screen.refresh();
+        PlaybackReporter reporter = new PlaybackReporter(client, item);
+        int exitCode = player.play(client.getStreamUrl(item.id()), client.getStreamHeader(), label, startAt, reporter::update);
+
+        page.setStatus(reporter.hasPlayed() ? "Saving your place..." : null);
+        drawPage(page, false);
+        screen.refresh(Screen.RefreshType.COMPLETE);
+        boolean saved = reporter.finish();
+        page.setStatus(null);
+        if (reporter.hasPlayed()) {
+            for (Page each : pages) each.outdated = true;
+            update(page);
+        }
+        if (!saved) ask(page, "Playback Warning", "Your place couldn't be saved, because the server didn't respond.", "OK");
+
+        if (exitCode == 0) return true;
+        if (exitCode == -1) ask(page, "Error", "mpv is not installed. Install it from https://mpv.io", "OK");
+        else ask(page, "Playback Warning", "mpv exited with a non-zero status (code " + exitCode + ").", "OK");
+        return false;
+    }
+
+    /** 754 seconds is 12:34. */
+    private static String clock(double seconds) {
+        long s = (long) seconds;
+        return s < 3600 ? String.format("%d:%02d", s / 60, s % 60) : String.format("%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60);
+    }
+
+    /** Shows a dialog on top of the page, and returns which button was chosen. Esc chooses the last one. */
+    private int ask(View page, String title, String text, String... buttons) throws IOException, InterruptedException {
+        int[] chosen = {0};
+        needsDrawing = true;
+        while (true) {
+            KeyStroke key = nextKey(() -> {
+                drawDialog(drawPage(page, true), title, text, buttons, chosen[0]);
+                screen.refresh();
+            });
+            KeyType type = key.getKeyType();
+            char letter = type == KeyType.Character ? Character.toLowerCase(key.getCharacter()) : 0;
+            needsDrawing = true;
+            if (type == KeyType.Enter) return chosen[0];
+            if (type == KeyType.Escape || type == KeyType.EOF) return buttons.length - 1;
+            if (type == KeyType.ArrowRight || type == KeyType.Tab || letter == 'l') chosen[0] = (chosen[0] + 1) % buttons.length;
+            if (type == KeyType.ArrowLeft || type == KeyType.ReverseTab || letter == 'h') {
+                chosen[0] = (chosen[0] + buttons.length - 1) % buttons.length;
+            }
+            for (int i = 0; i < buttons.length; i++) {
+                if (letter != 0 && letter == Character.toLowerCase(buttons[i].charAt(0))) return i;
+            }
+        }
+    }
+
+    private void drawDialog(Canvas c, String title, String text, String[] buttons, int chosen) {
+        Style style = artwork == null ? Style.PLAIN : Style.onTint(Colors.NEUTRAL);
+        TextColor background = artwork == null ? TextColor.ANSI.DEFAULT : Colors.NEUTRAL.tint();
+        List<String> lines = Canvas.wrap(text, Math.min(60, c.width - 6), 4);
+        int inside = title.length() + 2;
+        for (String line : lines) inside = Math.max(inside, Canvas.columns(line));
+        int buttonsWidth = -2;
+        for (String button : buttons) buttonsWidth += button.length() + 6;
+        inside = Math.max(inside, buttonsWidth);
+
+        int width = inside + 6, height = lines.size() + 5;
+        int x = Math.max(0, (c.width - width) / 2), y = Math.max(0, (c.height - height) / 2);
+        c.fill(x, y, width, height, background);
+        c.box(x, y, width, height, style.line(), background);
+        c.text(x + 2, y, " " + title + " ", style.accent(), background, true);
+        for (int i = 0; i < lines.size(); i++) c.text(x + 3, y + 2 + i, lines.get(i), style.text(), background, false);
+        int buttonAt = x + width - 3 - buttonsWidth;
+        for (int i = 0; i < buttons.length; i++) {
+            String button = (i == chosen ? "[ " : "  ") + buttons[i] + (i == chosen ? " ]" : "  ");
+            c.text(buttonAt, y + height - 2, button, i == chosen ? style.onAccent() : style.text(),
+                    i == chosen ? style.accent() : background, i == chosen);
+            buttonAt += button.length() + 2;
+        }
     }
 }
