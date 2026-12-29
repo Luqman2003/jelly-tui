@@ -149,6 +149,9 @@ public class TerminalApp {
                 }
 
                 // drill in
+                screen.clear();
+                screen.newTextGraphics().putString(0, 0, "Loading " + selected.name() + "...");
+                screen.refresh();
                 ItemsResponse nextItems = client.getItems(selected.id());
                 if (nextItems == null || nextItems.mediaItems() == null) {
                     new MessageDialogBuilder()
