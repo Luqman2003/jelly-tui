@@ -97,7 +97,7 @@ public class TerminalApp {
 
                 if (selected.type().equals("Movie")) {
                     String streamUrl = client.getStreamUrl(selected.id());
-                    player.play(streamUrl);
+                    player.play(streamUrl, selected.name());
                     screen.clear();
                     screen.refresh(Screen.RefreshType.COMPLETE);
                     continue;
@@ -108,7 +108,7 @@ public class TerminalApp {
 
                     while (episodeToPlay != null) {
                         String streamUrl = client.getStreamUrl(episodeToPlay.id());
-                        int exitCode = player.play(streamUrl);
+                        int exitCode = player.play(streamUrl, "Episode " + episodeToPlay.indexNumber() + " - " + episodeToPlay.name());
                         if (exitCode == -1) {
                             new MessageDialogBuilder()
                                     .setTitle("Error")
