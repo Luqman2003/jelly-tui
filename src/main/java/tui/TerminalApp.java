@@ -177,12 +177,12 @@ public class TerminalApp {
     }
 
     private void draw(View page) throws IOException {
-        drawPage(page, false);
+        drawPage(page);
         screen.refresh();
     }
 
-    private Canvas drawPage(View page, boolean underDialog) {
-        Canvas canvas = new Canvas(screen, page.background(), underDialog);
+    private Canvas drawPage(View page) {
+        Canvas canvas = new Canvas(screen, page.background());
         page.draw(canvas);
         return canvas;
     }
@@ -281,14 +281,14 @@ public class TerminalApp {
         }
 
         // mpv writes to the same terminal, so leave it an empty screen
-        Canvas canvas = new Canvas(screen, TextColor.ANSI.DEFAULT, false);
+        Canvas canvas = new Canvas(screen, TextColor.ANSI.DEFAULT);
         canvas.text(0, 0, "Playing " + label + "...", TextColor.ANSI.DEFAULT);
         screen.refresh();
         PlaybackReporter reporter = new PlaybackReporter(client, item);
         int exitCode = player.play(client.getStreamUrl(item.id()), client.getStreamHeader(), label, startAt, reporter::update);
 
         page.setStatus(reporter.hasPlayed() ? "Saving your place..." : null);
-        drawPage(page, false);
+        drawPage(page);
         screen.refresh(Screen.RefreshType.COMPLETE);
         boolean saved = reporter.finish();
         page.setStatus(null);
@@ -316,7 +316,7 @@ public class TerminalApp {
         needsDrawing = true;
         while (true) {
             KeyStroke key = nextKey(() -> {
-                drawDialog(drawPage(page, true), title, text, buttons, chosen[0]);
+                drawDialog(drawPage(page), title, text, buttons, chosen[0]);
                 screen.refresh();
             });
             KeyType type = key.getKeyType();
@@ -346,7 +346,7 @@ public class TerminalApp {
 
         int width = inside + 6, height = lines.size() + 5;
         int x = Math.max(0, (c.width - width) / 2), y = Math.max(0, (c.height - height) / 2);
-        c.fill(x, y, width, height, background);
+        c.cover(x, y, width, height, background);
         c.box(x, y, width, height, style.line(), background);
         c.text(x + 2, y, " " + title + " ", style.accent(), background, true);
         for (int i = 0; i < lines.size(); i++) c.text(x + 3, y + 2 + i, lines.get(i), style.text(), background, false);

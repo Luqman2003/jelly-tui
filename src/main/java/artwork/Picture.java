@@ -16,7 +16,8 @@ import java.io.IOException;
  * Artwork cut to fit a number of cells.
  *
  * @param png    for terminals that draw pictures, or null for the ones that don't
- * @param blocks one color for the top half of each cell and one for the bottom half, row by row
+ * @param blocks for the ones that don't, or null: one color for the top half of each cell and one for
+ *               the bottom half, row by row
  */
 public record Picture(int columns, int rows, byte[] png, int[] blocks) {
 
@@ -46,9 +47,11 @@ public record Picture(int columns, int rows, byte[] png, int[] blocks) {
      */
     static Picture of(Source source, int columns, int rows, double cellShape, TextColor.RGB fadeInto, boolean sharp) throws IOException {
         double shape = columns / (rows * cellShape);
-        int[] blocks = shrink(source, columns, rows * 2, shape);
-        fade(blocks, columns, rows * 2, fadeInto);
-        if (!sharp) return new Picture(columns, rows, null, blocks);
+        if (!sharp) {
+            int[] blocks = shrink(source, columns, rows * 2, shape);
+            fade(blocks, columns, rows * 2, fadeInto);
+            return new Picture(columns, rows, null, blocks);
+        }
 
         // Keep every pixel that the display can show, and leave any stretching to the terminal.
         // Shrinking by a whole number keeps edges even.
@@ -58,14 +61,13 @@ public record Picture(int columns, int rows, byte[] png, int[] blocks) {
         int height = Math.max(1, (int) (cutWidth / shape / by));
         int[] pixels = shrink(source, width, height, shape);
         fade(pixels, width, height, fadeInto);
-        return new Picture(columns, rows, encode(pixels, width, height), blocks);
+        return new Picture(columns, rows, encode(pixels, width, height), null);
     }
 
-    /** An image that already has the size and shape of its cells. */
+    /** An image that already has the size and shape of its cells, for terminals that draw pictures. */
     static Picture whole(BufferedImage image, int columns, int rows) throws IOException {
         Source s = Source.of(image);
-        int[] blocks = shrink(s, columns, rows * 2, (double) s.width / s.height);
-        return new Picture(columns, rows, encode(s.pixels, s.width, s.height), blocks);
+        return new Picture(columns, rows, encode(s.pixels, s.width, s.height), null);
     }
 
     /** Cuts the middle out of the source in the given shape, and averages it down to the given size. */

@@ -19,13 +19,10 @@ class Canvas {
     final TextColor background;
     private final ArtworkScreen screen;
     private final TextGraphics graphics;
-    private final boolean picturesAsBlocks;
 
-    /** @param picturesAsBlocks draw pictures with characters, so that a dialog can go on top of them */
-    Canvas(ArtworkScreen screen, TextColor background, boolean picturesAsBlocks) {
+    Canvas(ArtworkScreen screen, TextColor background) {
         this.screen = screen;
         this.background = background;
-        this.picturesAsBlocks = picturesAsBlocks || !screen.protocol().isSharp();
         this.graphics = screen.newTextGraphics();
         this.width = screen.getTerminalSize().getColumns();
         this.height = screen.getTerminalSize().getRows();
@@ -38,6 +35,12 @@ class Canvas {
         for (int row = y; row < y + h; row++) {
             for (int column = x; column < x + w; column++) graphics.setCharacter(column, row, ' ');
         }
+    }
+
+    /** Clears a space for a dialog, on top of any pictures. There can only be one. */
+    void cover(int x, int y, int w, int h, TextColor color) {
+        screen.coverPictures(x, y, w, h);
+        fill(x, y, w, h, color);
     }
 
     void text(int x, int y, String text, TextColor color) {
@@ -82,7 +85,7 @@ class Canvas {
     }
 
     void picture(Picture picture, int x, int y) {
-        if (!picturesAsBlocks) {
+        if (screen.protocol().isSharp()) {
             screen.addPicture(new ArtworkScreen.Placement(picture.png(), x, y, picture.columns(), picture.rows(), background));
             return;
         }
