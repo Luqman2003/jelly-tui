@@ -1,103 +1,139 @@
 name: Release and Publish
 
+# Releases when a pull request labelled Major, Minor or Patch is merged into main.
+# This runs on the push, not the pull request, because runs for pull requests from
+# forks can't read HOMEBREW_TAP_TOKEN.
 on:
-  pull_request:
-    types: [closed]
+  push:
     branches: [main]
 
+permissions:
+  contents: write
+  pull-requests: read
+
 jobs:
-  release:
-    if: github.event.pull_request.merged == true
+  check:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
+    outputs:
+      bump: ${{ steps.bump.outputs.bump }}
+      number: ${{ steps.bump.outputs.number }}
+      title: ${{ steps.bump.outputs.title }}
+
+    steps:
+      - name: Determine version bump
+        id: bump
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          find_pr() {
+            gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" \
+              --jq 'map(select(.merged_at)) | first // empty'
+          }
+          PR=$(find_pr)
+          # GitHub can take a moment to link a commit to its pull request.
+          if [ -z "$PR" ]; then sleep 10; PR=$(find_pr); fi
+          if [ -z "$PR" ]; then
+            echo "Not a merged pull request, so nothing to release."
+            exit 0
+          fi
+
+          BUMP=$(jq -r '[.labels[].name | ascii_downcase] as $l
+            | first(("major", "minor", "patch") | select(IN($l[]))) // ""' <<< "$PR")
+          if [ -z "$BUMP" ]; then
+            echo "No release label, so nothing to release."
+            exit 0
+          fi
+
+          {
+            echo "bump=$BUMP"
+            echo "number=$(jq -r .number <<< "$PR")"
+            echo "title=$(jq -r .title <<< "$PR")"
+          } >> "$GITHUB_OUTPUT"
+
+  release:
+    needs: check
+    if: needs.check.outputs.bump != ''
+    runs-on: ubuntu-latest
+    # One at a time, so two merges close together don't pick the same version.
+    concurrency: release
 
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Determine version bump
-        id: bump
-        run: |
-          LABELS='${{ toJSON(github.event.pull_request.labels.*.name) }}'
-
-          if echo "$LABELS" | grep -qi '"Major"'; then
-            echo "bump=major" >> "$GITHUB_OUTPUT"
-          elif echo "$LABELS" | grep -qi '"Minor"'; then
-            echo "bump=minor" >> "$GITHUB_OUTPUT"
-          elif echo "$LABELS" | grep -qi '"Patch"'; then
-            echo "bump=patch" >> "$GITHUB_OUTPUT"
-          else
-            echo "bump=none" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Get latest version tag
-        if: steps.bump.outputs.bump != 'none'
-        id: version
-        run: |
-          LATEST=$(git tag -l 'v*' --sort=-v:refname | head -n1)
-          if [ -z "$LATEST" ]; then
-            LATEST="v0.0.0"
-          fi
-          echo "current=${LATEST#v}" >> "$GITHUB_OUTPUT"
-
       - name: Calculate next version
-        if: steps.bump.outputs.bump != 'none'
         id: next
+        env:
+          BUMP: ${{ needs.check.outputs.bump }}
         run: |
-          IFS='.' read -r MAJOR MINOR PATCH <<< "${{ steps.version.outputs.current }}"
+          set -euo pipefail
+          # A re-run finishes the same release instead of starting another.
+          DONE=$(git tag --points-at HEAD -l 'v*' --sort=-v:refname | head -n1)
+          LATEST=$(git tag -l 'v*' --sort=-v:refname | grep -vxF "${DONE:-none}" | head -n1 || true)
+          LATEST="${LATEST:-v0.0.0}"
 
-          case "${{ steps.bump.outputs.bump }}" in
+          IFS='.' read -r MAJOR MINOR PATCH <<< "${LATEST#v}"
+          case "$BUMP" in
             major) MAJOR=$((MAJOR + 1)); MINOR=0; PATCH=0 ;;
             minor) MINOR=$((MINOR + 1)); PATCH=0 ;;
             patch) PATCH=$((PATCH + 1)) ;;
           esac
 
-          echo "version=${MAJOR}.${MINOR}.${PATCH}" >> "$GITHUB_OUTPUT"
+          VERSION="$MAJOR.$MINOR.$PATCH"
+          if [ -n "$DONE" ]; then VERSION="${DONE#v}"; fi
+          echo "Releasing v$VERSION"
+          echo "current=${LATEST#v}" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Set up Java
-        if: steps.bump.outputs.bump != 'none'
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 21
 
       - name: Update pom.xml version
-        if: steps.bump.outputs.bump != 'none'
         run: mvn versions:set -DnewVersion=${{ steps.next.outputs.version }} -DgenerateBackupPoms=false -q
 
       - name: Build JAR
-        if: steps.bump.outputs.bump != 'none'
         run: mvn package -q -DskipTests
 
       - name: Create release
-        if: steps.bump.outputs.bump != 'none'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ steps.next.outputs.version }}
-          PR_TITLE: ${{ github.event.pull_request.title }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
+          CURRENT: ${{ steps.next.outputs.current }}
+          PR_TITLE: ${{ needs.check.outputs.title }}
+          PR_NUMBER: ${{ needs.check.outputs.number }}
         run: |
+          if gh release view "v${VERSION}" > /dev/null 2>&1; then
+            echo "v${VERSION} is already released."
+            exit 0
+          fi
+
           JAR=$(ls target/jelly-tui-*.jar | grep -v original | head -1)
 
           gh release create "v${VERSION}" "$JAR" \
+            --target "$GITHUB_SHA" \
             --title "v${VERSION}" \
             --notes "## What's Changed
 
           - ${PR_TITLE} (#${PR_NUMBER})
 
-          **Full Changelog**: https://github.com/${{ github.repository }}/compare/v${{ steps.version.outputs.current }}...v${VERSION}" \
+          **Full Changelog**: https://github.com/${{ github.repository }}/compare/v${CURRENT}...v${VERSION}" \
             --latest
 
       - name: Update Homebrew formula
-        if: steps.bump.outputs.bump != 'none'
         env:
           GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           VERSION: ${{ steps.next.outputs.version }}
         run: |
-          JAR=$(ls target/jelly-tui-*.jar | grep -v original | head -1)
-          SHA=$(shasum -a 256 "$JAR" | awk '{print $1}')
+          set -euo pipefail
+          # Use the published JAR: on a re-run, the one just built can differ.
+          curl -fsSL --retry 5 --retry-all-errors -o released.jar \
+            "https://github.com/Luqman2003/jelly-tui/releases/download/v${VERSION}/jelly-tui-${VERSION}.jar"
+          SHA=$(shasum -a 256 released.jar | awk '{print $1}')
 
           FORMULA=$(cat <<RUBY
           class JellyTui < Formula
@@ -113,7 +149,7 @@ jobs:
               libexec.install "jelly-tui-${VERSION}.jar" => "jelly-tui.jar"
               (bin/"jelly-tui").write <<~EOS
                 #!/bin/bash
-                exec "#{Formula["openjdk@21"].opt_bin}/java" -jar "#{libexec}/jelly-tui.jar" "$@"
+                exec "#{Formula["openjdk@21"].opt_bin}/java" -jar "#{libexec}/jelly-tui.jar" "\$@"
               EOS
             end
           end

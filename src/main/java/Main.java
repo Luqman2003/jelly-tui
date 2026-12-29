@@ -38,7 +38,7 @@ public class Main {
             System.out.println("Failed to load libraries from server. Please check your connection and try again.");
             System.exit(1);
         }
-        TerminalApp terminalApp = new TerminalApp(client);
+        TerminalApp terminalApp = new TerminalApp(client, config.username());
         terminalApp.run(library);
 
     }
@@ -66,6 +66,9 @@ public class Main {
 
         username = username.trim();
         serverUrl = serverUrl.trim();
+        while (serverUrl.endsWith("/")) {
+            serverUrl = serverUrl.substring(0, serverUrl.length() - 1);
+        }
 
         if (username.isEmpty() || password.isEmpty() || serverUrl.isEmpty()) {
             System.out.println("Username, password, and server URL are all required");
@@ -79,8 +82,8 @@ public class Main {
 
         try {
             AuthResponse authResponse = client.auth(username, password, serverUrl);
-            if (authResponse == null) { // bad credentials
-                System.out.println("Bad credentials");
+            if (authResponse == null) {
+                System.out.println("Login failed. Please verify your username, password, and server URL.");
                 System.exit(1);
             }
             // successful jellyfinauth

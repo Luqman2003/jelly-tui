@@ -28,6 +28,7 @@ public class TerminalApp {
 
     private JellyfinClient client;
     private boolean quitSelected = false;
+    private boolean refreshRequested = false;
     Deque<ScreenState> stack;
     private final Theme theme = SimpleTheme.makeTheme(
             true, // activeIsBold
@@ -41,8 +42,11 @@ public class TerminalApp {
     );
     MpvLauncher player;
 
-    public TerminalApp(JellyfinClient client) {
+    private final String username;
+
+    public TerminalApp(JellyfinClient client, String username) {
         this.client = client;
+        this.username = username;
         this.stack = new ArrayDeque<>();
         this.player = new MpvLauncher();
     }
@@ -50,10 +54,20 @@ public class TerminalApp {
     public void run(ItemsResponse library) throws IOException {
         Screen screen = new DefaultTerminalFactory().createScreen();
         screen.startScreen();
+        // Without this, a Ctrl+C or other abrupt JVM exit skips the finally
+        // block below and leaves the terminal stuck in raw/alternate-screen mode.
+        Thread restoreTerminalHook = new Thread(() -> {
+            try {
+                screen.stopScreen();
+            } catch (Exception ignored) {
+            }
+        });
+        Runtime.getRuntime().addShutdownHook(restoreTerminalHook);
         WindowBasedTextGUI gui = new MultiWindowTextGUI(screen);
-        String title = "Jellyfin TUI";
+        String title = username != null && !username.isEmpty() ? "Jellyfin TUI - " + username : "Jellyfin TUI";
         MediaItem selected;
         List<MediaItem> currItems = library.mediaItems();
+        String currentParentId = null;
 
         try {
             while (true) {
@@ -63,19 +77,44 @@ public class TerminalApp {
                     break;
                 }
 
+                if (refreshRequested) {
+                    refreshRequested = false;
+                    ItemsResponse refreshed = currentParentId == null
+                            ? client.getLibraries()
+                            : client.getItems(currentParentId);
+                    if (refreshed == null || refreshed.mediaItems() == null) {
+                        new MessageDialogBuilder()
+                                .setTitle("Error")
+                                .setText("Failed to refresh. Please check your connection and try again.")
+                                .addButton(MessageDialogButton.OK)
+                                .build()
+                                .showDialog(gui);
+                        continue;
+                    }
+                    currItems = refreshed.mediaItems();
+                    continue;
+                }
+
                 if (selected == null) {
                     // back was chosen
                     ScreenState prev = stack.pop();
                     title = prev.title();
                     currItems = prev.items();
+                    currentParentId = prev.parentId();
                     continue;
                 }
 
                 if (selected.type().equals("Movie")) {
                     String streamUrl = client.getStreamUrl(selected.id());
-                    player.play(streamUrl);
+                    screen.clear();
+                    screen.newTextGraphics().putString(0, 0, "Playing " + selected.name() + "...");
+                    screen.refresh();
+                    int exitCode = player.play(streamUrl, selected.name());
                     screen.clear();
                     screen.refresh(Screen.RefreshType.COMPLETE);
+                    if (exitCode != 0) {
+                        showPlaybackProblem(exitCode, gui);
+                    }
                     continue;
                 }
 
@@ -84,9 +123,17 @@ public class TerminalApp {
 
                     while (episodeToPlay != null) {
                         String streamUrl = client.getStreamUrl(episodeToPlay.id());
-                        player.play(streamUrl);
+                        String episodeLabel = "Episode " + episodeToPlay.indexNumber() + " - " + episodeToPlay.name();
+                        screen.clear();
+                        screen.newTextGraphics().putString(0, 0, "Playing " + episodeLabel + "...");
+                        screen.refresh();
+                        int exitCode = player.play(streamUrl, episodeLabel);
                         screen.clear();
                         screen.refresh(Screen.RefreshType.COMPLETE);
+                        if (exitCode != 0) {
+                            showPlaybackProblem(exitCode, gui);
+                            break;
+                        }
 
                         // Find index of current episode and check for next
                         int currentIndex = currItems.indexOf(episodeToPlay);
@@ -111,6 +158,9 @@ public class TerminalApp {
                 }
 
                 // drill in
+                screen.clear();
+                screen.newTextGraphics().putString(0, 0, "Loading " + selected.name() + "...");
+                screen.refresh();
                 ItemsResponse nextItems = client.getItems(selected.id());
                 if (nextItems == null || nextItems.mediaItems() == null) {
                     new MessageDialogBuilder()
@@ -121,27 +171,45 @@ public class TerminalApp {
                             .showDialog(gui);
                     continue;
                 }
-                stack.push(new ScreenState(title, currItems));
+                stack.push(new ScreenState(title, currItems, currentParentId));
                 title = selected.name();
+                currentParentId = selected.id();
                 currItems = nextItems.mediaItems();
             }
         } catch (InterruptedException e) {
             throw new RuntimeException(e);
         } finally {
             screen.stopScreen();
+            Runtime.getRuntime().removeShutdownHook(restoreTerminalHook);
         }
+    }
+
+    private void showPlaybackProblem(int exitCode, WindowBasedTextGUI gui) {
+        boolean notInstalled = exitCode == -1;
+        new MessageDialogBuilder()
+                .setTitle(notInstalled ? "Error" : "Playback Warning")
+                .setText(notInstalled
+                        ? "mpv is not installed. Install it from https://mpv.io"
+                        : "mpv exited with a non-zero status (code " + exitCode + ").")
+                .addButton(MessageDialogButton.OK)
+                .build()
+                .showDialog(gui);
     }
 
     public MediaItem showListScreen(String title, List<MediaItem> items, WindowBasedTextGUI gui, boolean showBackOption) throws IOException {
         Panel panel = new Panel(new BorderLayout());
         ActionListBox listBox = new ActionListBox();
-        BasicWindow window = new BasicWindow(title);
+        String windowTitle = items.isEmpty() ? title
+                : title + " (" + items.size() + (items.size() == 1 ? " item)" : " items)");
+        BasicWindow window = new BasicWindow(windowTitle);
         AtomicReference<MediaItem> selected = new AtomicReference<>();
         TextBox searchBox = new TextBox();
 
         rebuildList(listBox, items, "", selected, window, showBackOption);
 
-        String helpText = "[/] Search  [Enter] Select [q] Quit" + (showBackOption ? "  [Esc] Back" : "");
+        // Two lines, because the keys don't fit across an 80-column terminal
+        String helpText = "[/] Search  [j/k] Down/Up  [g/G] Top/Bottom  [Enter] Select\n"
+                + "[r] Refresh  [q] Quit" + (showBackOption ? "  [Esc] Back" : "");
         Label helpLabel = new Label(helpText);
 
         panel.addComponent(listBox, BorderLayout.Location.CENTER);
@@ -154,9 +222,23 @@ public class TerminalApp {
             @Override
             public void onInput(Window basePane, KeyStroke keyStroke, AtomicBoolean deliverEvent) {
                 if (keyStroke.getCharacter() != null && keyStroke.getCharacter() == 'q' && !window.getFocusedInteractable().equals(searchBox)) {
-                    System.out.println(keyStroke.getCharacter());
+                    MessageDialogButton confirm = new MessageDialogBuilder()
+                            .setTitle("Quit")
+                            .setText("Are you sure you want to quit?")
+                            .addButton(MessageDialogButton.Yes)
+                            .addButton(MessageDialogButton.No)
+                            .build()
+                            .showDialog(gui);
+                    if (confirm == MessageDialogButton.Yes) {
+                        window.close();
+                        quitSelected = true;
+                    }
+                    deliverEvent.set(false);
+                }
+
+                if (keyStroke.getCharacter() != null && keyStroke.getCharacter() == 'r' && !window.getFocusedInteractable().equals(searchBox)) {
+                    refreshRequested = true;
                     window.close();
-                    quitSelected = true;
                 }
 
                 if (keyStroke.getCharacter() != null && keyStroke.getCharacter() == '/') {
@@ -172,6 +254,20 @@ public class TerminalApp {
                     listBox.takeFocus();
                     deliverEvent.set(false);
                 }
+                if (keyStroke.getCharacter() != null && keyStroke.getCharacter() == 'j' && window.getFocusedInteractable() == listBox) {
+                    int index = listBox.getSelectedIndex();
+                    if (index >= 0 && index < listBox.getItemCount() - 1) {
+                        listBox.setSelectedIndex(index + 1);
+                    }
+                    deliverEvent.set(false);
+                }
+                if (keyStroke.getCharacter() != null && keyStroke.getCharacter() == 'k' && window.getFocusedInteractable() == listBox) {
+                    int index = listBox.getSelectedIndex();
+                    if (index > 0) {
+                        listBox.setSelectedIndex(index - 1);
+                    }
+                    deliverEvent.set(false);
+                }
                 if (keyStroke.getKeyType() == KeyType.Enter && window.getFocusedInteractable() == searchBox) {
                     if (listBox.getItemCount() > 1) {
                         listBox.setSelectedIndex(1);
@@ -180,6 +276,14 @@ public class TerminalApp {
                         listBox.setSelectedIndex(0);
                         listBox.takeFocus();
                     }
+                    deliverEvent.set(false);
+                }
+                if (keyStroke.getCharacter() != null && keyStroke.getCharacter() == 'g' && window.getFocusedInteractable() == listBox && listBox.getItemCount() > 0) {
+                    listBox.setSelectedIndex(0);
+                    deliverEvent.set(false);
+                }
+                if (keyStroke.getCharacter() != null && keyStroke.getCharacter() == 'G' && window.getFocusedInteractable() == listBox && listBox.getItemCount() > 0) {
+                    listBox.setSelectedIndex(listBox.getItemCount() - 1);
                     deliverEvent.set(false);
                 }
             }
@@ -199,15 +303,31 @@ public class TerminalApp {
         if (showBackOption) {
             listBox.addItem("...", window::close);
         }
+        int matchCount = 0;
         for (MediaItem item : items) {
-            String displayName = item.type().equals("Episode") ? "Episode " + item.indexNumber() : item.name();
+            String displayName;
+            if (item.type().equals("Episode")) {
+                displayName = "Episode " + item.indexNumber() + " - " + item.name();
+            } else if (item.type().equals("Movie")) {
+                displayName = item.productionYear() != null
+                        ? item.name() + " (" + item.productionYear() + ")"
+                        : item.name();
+            } else {
+                // Not directly playable, so mark it as a folder to drill into
+                displayName = item.name() + " →";
+            }
             // replace with isSubsequenceMatch once it's implemented for fuzzy search
             if (filter.isEmpty() || isSubsequenceMatch(filter, displayName)) {
+                matchCount++;
                 listBox.addItem(displayName, () -> {
                     selected.set(item);
                     window.close();
                 });
             }
+        }
+        if (matchCount == 0) {
+            String message = filter.isEmpty() ? "(No items found)" : "(No matches for \"" + filter + "\")";
+            listBox.addItem(message, () -> {});
         }
     }
 
