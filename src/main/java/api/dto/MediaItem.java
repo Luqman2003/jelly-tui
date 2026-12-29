@@ -30,6 +30,7 @@ public record MediaItem(
         @JsonProperty("ParentBackdropItemId") String parentBackdropItemId,
         @JsonProperty("ParentBackdropImageTags") List<String> parentBackdropImageTags) {
 
+    private static final double TICKS_PER_SECOND = 10_000_000;
     private static final long TICKS_PER_MINUTE = 600_000_000L;
 
     public boolean isEpisode() {
@@ -59,6 +60,11 @@ public record MediaItem(
         if (isPlayed()) return 1;
         return userData == null || userData.playedPercentage() == null ? 0
                 : Math.max(0, Math.min(1, userData.playedPercentage() / 100));
+    }
+
+    /** Where to continue, in seconds, or 0 to start at the beginning. */
+    public double resumeAt() {
+        return userData == null ? 0 : userData.playbackPositionTicks() / TICKS_PER_SECOND;
     }
 
     public int unplayedCount() {

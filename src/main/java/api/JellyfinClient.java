@@ -3,6 +3,7 @@ package api;
 import api.dto.AuthRequest;
 import api.dto.AuthResponse;
 import api.dto.ItemsResponse;
+import api.dto.PlaybackReport;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import config.Config;
 
@@ -122,6 +123,27 @@ public class JellyfinClient {
                return response.statusCode() == 200 ? response.body() : null;
           } catch (IOException | IllegalArgumentException e) {
                return null;
+          }
+     }
+
+     /**
+      * Reports where the user is in a video. Quiet about failures, because it happens during playback.
+      *
+      * @param stage "" when it starts, "/Progress" while it plays, and "/Stopped" when it ends
+      */
+     public boolean reportPlayback(String stage, PlaybackReport report) throws InterruptedException {
+          try {
+               HttpRequest req = HttpRequest.newBuilder()
+                       .uri(URI.create(serverUrl + "/Sessions/Playing" + stage))
+                       .header("Content-Type", "application/json")
+                       .header("X-Emby-Token", this.accessToken)
+                       .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(report)))
+                       .timeout(Duration.ofSeconds(5))
+                       .build();
+               int statusCode = client.send(req, HttpResponse.BodyHandlers.discarding()).statusCode();
+               return statusCode >= 200 && statusCode < 300;
+          } catch (IOException e) {
+               return false;
           }
      }
 

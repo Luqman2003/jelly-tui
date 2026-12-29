@@ -20,6 +20,8 @@ abstract class Page {
     protected int selected = 0;
     protected String filter = "";
     protected boolean searching = false;
+    /** Whether something was played since this was loaded, so that its marks may be wrong. */
+    boolean outdated = false;
     /** Shown in place of the help line, while something loads. */
     protected String status;
     private int top = 0;
@@ -33,6 +35,9 @@ abstract class Page {
 
     /** The color to fill the window with before drawing. */
     abstract TextColor background();
+
+    /** Replaces what's in the list, staying on the same item if it's still there. */
+    abstract void setItems(List<MediaItem> items);
 
     /** Everything that can be in the list, before searching. */
     protected abstract List<MediaItem> items();

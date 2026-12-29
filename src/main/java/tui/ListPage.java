@@ -27,6 +27,7 @@ class ListPage extends Page {
         setItems(items);
     }
 
+    @Override
     void setItems(List<MediaItem> items) {
         this.items = items;
         updateShown();

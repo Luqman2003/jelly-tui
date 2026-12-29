@@ -34,11 +34,12 @@ class ShowPage extends Page {
     ShowPage(ArtworkLoader artwork, MediaItem show, List<MediaItem> episodes) {
         super(artwork);
         this.show = show;
-        setEpisodes(episodes);
+        setItems(episodes);
         startWhereTheUserLeftOff();
     }
 
-    void setEpisodes(List<MediaItem> episodes) {
+    @Override
+    void setItems(List<MediaItem> episodes) {
         Map<String, Season> found = new LinkedHashMap<>();
         for (MediaItem episode : episodes) {
             String key = episode.seasonId() != null ? episode.seasonId() : "" + episode.seasonNumber();

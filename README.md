@@ -8,6 +8,7 @@ A lightweight terminal UI for browsing and playing media from a [Jellyfin](https
 - Posters, episode stills and summaries beside your lists, with colors taken from the artwork
 - A title page for every show, with its own logo, which starts at the episode you're up to
 - Play episodes directly via [mpv](https://mpv.io/)
+- Watch progress is shared with your other Jellyfin apps: start here and finish there, or the other way around
 - Fuzzy search with `/` to quickly find media
 - Auto-play next episode after playback ends
 - Keyboard-driven navigation with a help bar showing available keybindings

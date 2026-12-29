@@ -8,4 +8,5 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 public record UserData(
         @JsonProperty("Played") boolean played,
         @JsonProperty("PlayedPercentage") Double playedPercentage,
-        @JsonProperty("UnplayedItemCount") Integer unplayedItemCount) {}
+        @JsonProperty("UnplayedItemCount") Integer unplayedItemCount,
+        @JsonProperty("PlaybackPositionTicks") long playbackPositionTicks) {}

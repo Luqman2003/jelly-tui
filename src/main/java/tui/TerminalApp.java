@@ -14,6 +14,7 @@ import com.googlecode.lanterna.screen.Screen;
 import com.googlecode.lanterna.terminal.DefaultTerminalFactory;
 import com.googlecode.lanterna.terminal.Terminal;
 import player.MpvLauncher;
+import player.PlaybackReporter;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -81,6 +82,7 @@ public class TerminalApp {
                 case REFRESH -> refresh(page);
                 case BACK -> {
                     if (pages.size() > 1) pages.pop();
+                    if (pages.peek().outdated) update(pages.peek());
                 }
                 case QUIT -> {
                     if (key.getKeyType() == KeyType.EOF
@@ -145,19 +147,30 @@ public class TerminalApp {
     private void refresh(Page page) throws IOException, InterruptedException {
         if (artwork != null) artwork.forgetFailures();
         showStatus(page, "Refreshing...");
+        ItemsResponse latest = fetch(page);
+        page.setStatus(null);
+        if (latest == null) showError(page, "Failed to refresh. Please check your connection and try again.");
+        else page.setItems(latest.mediaItems());
+    }
+
+    /** Refreshes what has been watched. If that fails the page is still usable, so it isn't worth an error. */
+    private void update(Page page) throws IOException {
+        showStatus(page, "Updating...");
+        ItemsResponse latest = fetch(page);
+        page.setStatus(null);
+        if (latest != null) page.setItems(latest.mediaItems());
+        // The client may have printed what went wrong over the page
+        else screen.refresh(Screen.RefreshType.COMPLETE);
+    }
+
+    /** Loads what's on a page again. Returns null if that didn't work. */
+    private ItemsResponse fetch(Page page) {
+        page.outdated = false;
         ItemsResponse latest;
         if (page instanceof ShowPage showPage) latest = client.getEpisodes(showPage.show.id());
         else if (((ListPage) page).parentId == null) latest = client.getLibraries();
         else latest = client.getItems(((ListPage) page).parentId);
-        page.setStatus(null);
-
-        if (latest == null || latest.mediaItems() == null) {
-            showError(page, "Failed to refresh. Please check your connection and try again.");
-        } else if (page instanceof ShowPage showPage) {
-            showPage.setEpisodes(latest.mediaItems());
-        } else {
-            ((ListPage) page).setItems(latest.mediaItems());
-        }
+        return latest == null || latest.mediaItems() == null ? null : latest;
     }
 
     private void showStatus(Page page, String status) throws IOException {
@@ -173,29 +186,60 @@ public class TerminalApp {
 
     /** Plays an episode, then offers the one after it, for as long as the user keeps saying yes. */
     private void playEpisodes(Page page, MediaItem episode) throws IOException, InterruptedException {
-        List<MediaItem> episodes = page.items();
         while (play(page, episode, Page.episodeLabel(episode))) {
-            int next = episodes.indexOf(episode) + 1;
-            if (next == 0 || next >= episodes.size() || !episodes.get(next).isEpisode()) return;
-            if (ask(page, "Next Episode", "Play " + Page.episodeLabel(episodes.get(next)) + "?", "Yes", "No") != 0) return;
-            episode = episodes.get(next);
+            MediaItem next = episodeAfter(episode, page.items());
+            if (next == null) return;
+            if (ask(page, "Next Episode", "Play " + Page.episodeLabel(next) + "?", "Yes", "No") != 0) return;
+            episode = next;
             page.select(episode);
         }
     }
 
+    private static MediaItem episodeAfter(MediaItem episode, List<MediaItem> items) {
+        // Compare ids, because playing an episode changes what has been watched of it
+        for (int i = 0; i + 1 < items.size(); i++) {
+            if (items.get(i).id().equals(episode.id())) return items.get(i + 1).isEpisode() ? items.get(i + 1) : null;
+        }
+        return null;
+    }
+
     /** Returns whether it played without problems. */
     private boolean play(Page page, MediaItem item, String label) throws IOException, InterruptedException {
+        Double startAt = null;
+        if (item.resumeAt() > 0) {
+            int choice = ask(page, "Continue Watching", "You stopped at " + clock(item.resumeAt()) + ".", "Resume", "Start over", "Cancel");
+            if (choice == 2) return false;
+            startAt = choice == 0 ? item.resumeAt() : 0;
+        }
+
         // mpv writes to the same terminal, so leave it an empty screen
         Canvas canvas = new Canvas(screen, TextColor.ANSI.DEFAULT, false);
         canvas.text(0, 0, "Playing " + label + "...", TextColor.ANSI.DEFAULT);
         screen.refresh();
-        int exitCode = player.play(client.getStreamUrl(item.id()), label);
+        PlaybackReporter reporter = new PlaybackReporter(client, item);
+        int exitCode = player.play(client.getStreamUrl(item.id()), label, startAt, reporter::update);
+
+        page.setStatus(reporter.hasPlayed() ? "Saving your place..." : null);
         drawPage(page, false);
         screen.refresh(Screen.RefreshType.COMPLETE);
+        boolean saved = reporter.finish();
+        page.setStatus(null);
+        if (reporter.hasPlayed()) {
+            for (Page each : pages) each.outdated = true;
+            update(page);
+        }
+        if (!saved) ask(page, "Playback Warning", "Your place couldn't be saved, because the server didn't respond.", "OK");
+
         if (exitCode == 0) return true;
         if (exitCode == -1) ask(page, "Error", "mpv is not installed. Install it from https://mpv.io", "OK");
         else ask(page, "Playback Warning", "mpv exited with a non-zero status (code " + exitCode + ").", "OK");
         return false;
+    }
+
+    /** 754 seconds is 12:34. */
+    private static String clock(double seconds) {
+        long s = (long) seconds;
+        return s < 3600 ? String.format("%d:%02d", s / 60, s % 60) : String.format("%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60);
     }
 
     /** Shows a dialog on top of the page, and returns which button was chosen. Esc chooses the last one. */
