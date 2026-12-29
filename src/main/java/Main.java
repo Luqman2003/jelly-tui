@@ -70,8 +70,9 @@ public class Main {
             serverUrl = serverUrl.substring(0, serverUrl.length() - 1);
         }
 
-        if (username.isEmpty() || password.isEmpty() || serverUrl.isEmpty()) {
-            System.out.println("Username, password, and server URL are all required");
+        // The password may be blank: Jellyfin allows accounts without one
+        if (username.isEmpty() || serverUrl.isEmpty()) {
+            System.out.println("Username and server URL are required");
             System.exit(1);
         }
 
