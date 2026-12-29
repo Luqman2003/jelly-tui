@@ -219,6 +219,7 @@ public class TerminalApp {
         if (showBackOption) {
             listBox.addItem("...", window::close);
         }
+        int matchCount = 0;
         for (MediaItem item : items) {
             String displayName;
             if (item.type().equals("Episode")) {
@@ -233,11 +234,16 @@ public class TerminalApp {
             }
             // replace with isSubsequenceMatch once it's implemented for fuzzy search
             if (filter.isEmpty() || isSubsequenceMatch(filter, displayName)) {
+                matchCount++;
                 listBox.addItem(displayName, () -> {
                     selected.set(item);
                     window.close();
                 });
             }
+        }
+        if (matchCount == 0) {
+            String message = filter.isEmpty() ? "(No items found)" : "(No matches for \"" + filter + "\")";
+            listBox.addItem(message, () -> {});
         }
     }
 
